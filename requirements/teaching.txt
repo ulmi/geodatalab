@@ -1,0 +1,20 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# teaching: Light: JupyterLab + Python GIS + maps, quick to install on any laptop
+jupyterlab
+ipykernel
+marimo
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+leafmap

@@ -22,7 +22,7 @@ VERSION = 1
 ROOT_MANIFEST = ROOT / "pixi.toml"
 ROOT_LOCK = ROOT / "pixi.lock"
 # settings that travel (machine paths don't: workspace, data paths)
-PORTABLE = ("backend", "profile", "mode", "open", "image_tag", "shm_size", "memory", "memory_reserve", "cpus")
+PORTABLE = ("backend", "profile", "frontend", "open", "image_tag", "shm_size", "memory", "memory_reserve", "cpus")
 
 
 @dataclass
@@ -125,13 +125,18 @@ def env_manifest(env: str, name: str, root: dict | None = None) -> str:
     deps = dict(root.get("dependencies", {}))
     pypi = dict(root.get("pypi-dependencies", {}))
     platforms = ws["platforms"]
+    targets: dict[str, dict] = {}
     for f in features:
         feat = root.get("feature", {}).get(f, {})
         deps.update(feat.get("dependencies", {}))
         pypi.update(feat.get("pypi-dependencies", {}))
         platforms = feat.get("platforms", platforms)
+        for plat, t in feat.get("target", {}).items():  # TARGET_ONLY packages (chafa, duckdb-cli)
+            targets.setdefault(plat, {}).update(t.get("dependencies", {}))
     doc = {"workspace": {"name": name, "channels": ws["channels"], "platforms": platforms},
            "dependencies": deps}
+    if targets := {p: {"dependencies": d} for p, d in targets.items() if p in platforms}:
+        doc["target"] = targets
     if pypi:
         doc["pypi-dependencies"] = pypi
     return (f"# geodatalab env of instance '{name}' (from profile env '{env}').\n"
@@ -222,8 +227,10 @@ def import_recipe(settings, recipe: Recipe, name: str, workspace: str,
     """Create instance `name` from `recipe`. Data folders get the paths given
     (a folder without a path is skipped). pixi: the instance gets its own env
     project with the recipe's exact lock — Build installs it."""
-    from .config import BACKENDS, KEYS, PROFILES, DataDir
+    from .config import _OLD_MODES, BACKENDS, KEYS, PROFILES, DataDir
     s = {k: v for k, v in recipe.settings.items() if k in KEYS}
+    if "mode" in recipe.settings and "frontend" not in s:  # recipe from before front ends
+        s["frontend"] = _OLD_MODES.get(recipe.settings["mode"], "jupyterlab")
     if s.get("backend") not in BACKENDS or s.get("profile") not in PROFILES:
         raise GdlError(f"Recipe has an unknown backend/profile: {s.get('backend')}/{s.get('profile')}.")
     if s["backend"] == "pixi" and not (recipe.manifest and recipe.lock):

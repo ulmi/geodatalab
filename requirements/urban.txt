@@ -1,0 +1,32 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# urban: Networks and urban form: OpenStreetMap, osmnx, PySAL, momepy
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+libpysal
+esda
+mgwr
+momepy
+osmnx
+networkx
+quackosm
+pyrosm
+pandana

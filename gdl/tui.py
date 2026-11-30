@@ -1,7 +1,10 @@
 """Textual TUI: pick an instance on the left, manage it on the right."""
 from __future__ import annotations
 
+import dataclasses
+
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,11 +20,17 @@ from textual.containers import Center, Grid, Horizontal, Vertical, VerticalScrol
 from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import (Button, Checkbox, Collapsible, DataTable, Footer, Header, Input, Label,
-                             RichLog, Select, Static, TabbedContent, TabPane)
+                             OptionList, ProgressBar, RichLog, Select, SelectionList, Static, TabbedContent,
+                             TabPane)
+from textual.widgets.option_list import Option
 
+from . import backends
 from .backends import Backend, Pixi, backend_for, reset_runtime
-from .config import (BACKENDS, INSTANCE_RE, LIMIT_KEYS, MODES, PROFILES, RUNTIMES, DataDir, GdlError,
-                     Instance, Settings, check_data_name)
+from .config import (BACKENDS, FRONTENDS, INSTANCE_RE, LIMIT_KEYS, PROFILES, RUNTIMES, DataDir, GdlError,
+                     Instance, Settings, bundle_info, check_data_name, container_missing, default_frontend,
+                     env_size_estimate, host_platform, instance_apps, instance_frontends, pixi_platforms, profile_frontends,
+                     profile_info)
+from . import packages
 from .monitor import Monitor, Sample, braille, human, level_style
 from .cleanup import Item, delete_instance, instance_files, reclaimable
 from .recipe import Recipe, export_recipe, import_recipe
@@ -201,10 +210,9 @@ NAV_HINT = Text.assemble(
 
 
 class Wizard(ModalScreen):
-    """Create an instance in two steps: 1) name + type, 2) what that type needs
-    (workbench: backend, profile, workspace · service: image variant).
-    Dismisses with a dict, or None when cancelled."""
-    WORKBENCH = "workbench"
+    """Create an instance in three steps: 1) what do you want (a profile, a
+    service, or a recipe file), 2) how it runs (backend, front end, workspace ·
+    image · recipe file), 3) its name. Dismisses with a dict, or None."""
     RECIPE = "recipe"
 
     def __init__(self, taken: list[str], suggested: str = ""):
@@ -212,23 +220,52 @@ class Wizard(ModalScreen):
         self.taken, self.suggested, self.step = taken, suggested, 1
         self.templates = load_templates()
         self.recipe: Recipe | None = None
+        self.choice = ""  # profile:<key> | service:<key> | recipe
 
+    # ── what is chosen ────────────────────────────────────────────────────────
+    @property
+    def profile(self) -> str:
+        return self.choice.partition(":")[2] if self.choice.startswith("profile:") else ""
+
+    @property
+    def template(self) -> str:
+        return self.choice.partition(":")[2] if self.choice.startswith("service:") else ""
+
+    @property
+    def is_recipe(self) -> bool:
+        return self.choice == self.RECIPE
+
+    def runs_on(self, profile: str) -> dict[str, str]:
+        """backend -> "" if it can run this profile here, else why not."""
+        here, plats = host_platform(), pixi_platforms(profile)
+        return {"pixi": "" if here in plats else f"only on {', '.join(plats)} (this is {here})",
+                "container": " ".join(container_missing(profile))}
+
+    # ── layout ────────────────────────────────────────────────────────────────
     def compose(self) -> ComposeResult:
-        types = [("Workbench  —  JupyterLab + GIS stack (pixi or container)", self.WORKBENCH)]
-        types += [("From a recipe file  —  an env exported with Export recipe", self.RECIPE)]
-        types += [(f"{t.name}  —  {t.description}", k) for k, t in self.templates.items()]
-        with Vertical(id="dialog"):
+        items: list = [Option(Text("WORK WITH DATA", style="bold"), disabled=True)]
+        items += [Option(f"  {self.label(k)}", id=f"profile:{k}") for k in PROFILES
+                  if profile_info(k).get("group") not in ("classic", "gui")]
+        items += [None, Option(Text("GUI APPS  (pixi env only)", style="bold"), disabled=True)]
+        items += [Option(f"  {self.label(k)}", id=f"profile:{k}") for k in PROFILES
+                  if profile_info(k).get("group") == "gui"]
+        items += [None, Option(Text("CLASSIC PROFILES", style="bold"), disabled=True)]
+        items += [Option(f"  {k}", id=f"profile:{k}") for k in PROFILES if profile_info(k).get("group") == "classic"]
+        items += [None, Option(Text("RUN A SERVICE", style="bold"), disabled=True)]
+        items += [Option(f"  {t.name}", id=f"service:{k}") for k, t in self.templates.items()]
+        items += [None, Option(Text("BRING ONE", style="bold"), disabled=True),
+                  Option("  From a recipe file", id=self.RECIPE)]
+        with Vertical(id="dialog", classes="wizard"):
             yield Label(id="title")
-            with Vertical(id="step1", classes="step"):
-                yield Label("Name")
-                yield Input(self.suggested, placeholder="lowercase letters, digits, -", id="name")
-                yield Label("Type")
-                yield Select(types, value=self.WORKBENCH, allow_blank=False, id="type")
+            with Horizontal(id="step1", classes="step"):
+                yield OptionList(*items, id="what")
+                yield Static(id="details")
             with Vertical(id="step2-wb", classes="step"):
-                yield Label("Backend")
-                yield Select(options(BACKENDS), value="pixi", allow_blank=False, id="backend")
-                yield Label("Profile")
-                yield Select(options(PROFILES), value="kitchen", allow_blank=False, id="profile")
+                yield Label("Runs with")
+                yield Select([("-", "-")], allow_blank=False, id="backend")
+                yield Static(id="backend-why", classes="hint")
+                yield Label("Front end")
+                yield Select([("-", "-")], allow_blank=False, id="frontend")
                 yield Label("Workspace folder (your notebooks and projects)")
                 yield Input(str(Path.home() / "geodatalab"), id="workspace")
             with Vertical(id="step2-recipe", classes="step"):
@@ -244,6 +281,10 @@ class Wizard(ModalScreen):
                 yield Static(Text(f"Services join the '{NETWORK}' network: other containers reach "
                                   "them by instance name, pixi workbenches through localhost. Every "
                                   "workbench gets their addresses as GDL_SERVICE_<NAME>."), classes="hint")
+            with Vertical(id="step3", classes="step"):
+                yield Label("Name")
+                yield Input(placeholder="lowercase letters, digits, -", id="name")
+                yield Checkbox("Build it now (b)", True, id="build-now")
             with Horizontal(classes="buttons"):
                 yield Button("Back", id="back", compact=True)
                 yield Button("Next", variant="primary", id="next", compact=True)
@@ -251,57 +292,155 @@ class Wizard(ModalScreen):
                 yield Button("Cancel", id="cancel", compact=True)
             yield Static(NAV_HINT, classes="hint")
 
+    @staticmethod
+    def label(profile: str) -> str:
+        return {"remote-sensing": "Remote sensing", "data": "Data wrangling", "climate": "Climate and weather",
+                "urban": "Networks and urban form", "cartography": "Cartography and web maps",
+                "teaching": "Teaching (light)", "minimal": "Minimal (just Python)",
+                "qgis": "QGIS (latest)", "qgis-ltr": "QGIS LTR (long-term release)",
+                "grass-gis": "GRASS GIS"}.get(profile, profile.capitalize())
+
     def on_mount(self) -> None:
+        what = self.query_one("#what", OptionList)
+        what.highlighted = next(i for i in range(what.option_count) if not what.get_option_at_index(i).disabled)
         self.show_step()
 
-    @property
-    def kind(self) -> str:
-        return self.query_one("#type", Select).value
+    # ── step 1: details of the highlighted choice ─────────────────────────────
+    @on(OptionList.OptionHighlighted, "#what")
+    def highlighted(self, event: OptionList.OptionHighlighted) -> None:
+        self.choice = event.option.id or ""
+        self.query_one("#details", Static).update(self.details())
 
-    @property
-    def template(self) -> str:
-        return "" if self.kind in (self.WORKBENCH, self.RECIPE) else self.kind
+    def details(self) -> Text:
+        if self.profile:
+            info, p = profile_info(self.profile), self.profile
+            # estimated disk size (pixi.lock download sizes; about the same for env and image)
+            n = env_size_estimate(p)
+            t = Text.assemble((self.label(p) if info.get("group") != "classic" else p, "bold"),
+                              (f"  ~{human(n)}" if n else "", "dim"), "\n", info.get("description", ""), "\n\n")
+            # where it runs first: the bundle list below can be longer than the pane
+            for be, why in self.runs_on(p).items():
+                t.append(f"{be}: ", style="bold")
+                t.append("yes\n" if not why else f"not here: {why}\n", style="green" if not why else "yellow")
+            if info.get("group") == "gui":
+                t.append("GUI app, pixi env only: Start (or a) opens it. "
+                         "Its own environment: Update (u) moves it to the newest release of its line.\n\n")
+            else:
+                fronts = [FRONTENDS[f].split(" (")[0] for f in profile_frontends(p)]
+                t.append(f"Front ends: {', '.join(fronts)}\n\n")
+            for b in info.get("bundles", []):
+                desc = bundle_info(b).get("description", "")
+                if b not in ("base", "jupyter", "marimo"):
+                    t.append(f"· {desc}\n")
+            if not info.get("bundles"):
+                t.append("· Python + pip only: add packages yourself\n")
+            return t
+        if self.template:
+            tp = self.templates[self.template]
+            t = Text.assemble((tp.name, "bold"), "\n", tp.description, "\n\n")
+            for v, img in tp.images.items():
+                t.append(f"· {v}: {img}\n")
+            t.append(f"\nA container on the '{NETWORK}' network; port {tp.port} inside.\n")
+            return t
+        if self.is_recipe:
+            return Text.assemble(("From a recipe file", "bold"), "\n",
+                                 "An environment exported with Export recipe (e), on this or another "
+                                 "machine: the same settings and exact package versions.")
+        return Text("")
 
+    # ── steps ─────────────────────────────────────────────────────────────────
     def show_step(self) -> None:
-        svc, rec = bool(self.template), self.kind == self.RECIPE
-        what = "service" if svc else "workbench from a recipe" if rec else "workbench"
-        self.query_one("#title", Label).update(
-            f"[b]Create an instance[/b] — step {self.step} of 2"
-            + ("" if self.step == 1 else f": {what} '{self.name_value}'"))
+        svc, rec = bool(self.template), self.is_recipe
+        names = {1: "What do you want?", 2: "How should it run?", 3: "Name it"}
+        self.query_one("#title", Label).update(Text.assemble(
+            ("New instance", "bold"), f" — step {self.step} of 3: {names[self.step]}",
+            ("" if self.step == 1 else f"   {self.summary()}", "dim")))
         self.query_one("#step1").display = self.step == 1
-        self.query_one("#step2-wb").display = self.step == 2 and not svc and not rec
+        self.query_one("#dialog").set_class(self.step == 1, "list")  # tall for the list; steps 2-3 fit their fields
+        self.query_one("#step2-wb").display = self.step == 2 and bool(self.profile)
         self.query_one("#step2-recipe").display = self.step == 2 and rec
         self.query_one("#step2-svc").display = self.step == 2 and svc
-        for b, show in (("#back", self.step == 2), ("#next", self.step == 1), ("#ok", self.step == 2)):
+        self.query_one("#step3").display = self.step == 3
+        self.query_one("#build-now").display = not svc
+        for b, show in (("#back", self.step > 1), ("#next", self.step < 3), ("#ok", self.step == 3)):
             self.query_one(b).display = show
-        focus = {1: "#name", 2: "#variant" if svc else "#recipe-path" if rec else "#workspace"}[self.step]
+        focus = {1: "#what", 2: "#variant" if svc else "#recipe-path" if rec else "#backend", 3: "#name"}[self.step]
         self.query_one(focus).focus()
 
-    @property
-    def name_value(self) -> str:
-        return self.query_one("#name", Input).value.strip()
-
-    @on(Button.Pressed, "#next")
-    @on(Input.Submitted, "#name")
-    def go_next(self) -> None:
-        name = self.name_value
-        if not INSTANCE_RE.match(name):
-            self.notify("Name: lowercase letters, digits and '-'.", severity="error")
-            return
-        if name in self.taken:
-            self.notify(f"Instance '{name}' already exists.", severity="error")
-            return
+    def summary(self) -> str:
+        """What is being made, for the step titles: 'Forestry · pixi · JupyterLab'."""
+        if self.profile:
+            info = profile_info(self.profile)
+            parts = [self.label(self.profile) if info.get("group") != "classic" else self.profile]
+            if self.step == 3:
+                fe = self.query_one("#frontend", Select).value
+                parts += [str(self.query_one("#backend", Select).value), FRONTENDS.get(str(fe), "").split(" (")[0]]
+            return " · ".join(parts)
         if self.template:
+            return self.templates[self.template].name
+        return "from a recipe file"
+
+    def prepare_step2(self) -> None:
+        if self.profile:
+            runs = self.runs_on(self.profile)
+            sel = self.query_one("#backend", Select)
+            sel.set_options([(f"{be}  —  {BACKENDS[be]}" if not why else f"{be}  —  not available", be)
+                             for be, why in runs.items()])
+            sel.value = next((be for be, why in runs.items() if not why), "pixi")
+            fe = self.query_one("#frontend", Select)
+            fe.set_options([(FRONTENDS[f], f) for f in profile_frontends(self.profile)])
+            fe.value = default_frontend(self.profile)
+            self.backend_why()
+        elif self.template:
             t = self.templates[self.template]
             sel = self.query_one("#variant", Select)
             sel.set_options([(f"{v}  —  {img}", v) for v, img in t.images.items()])
             sel.value = next(iter(t.images))
-        self.step = 2
+
+    @on(Select.Changed, "#backend")
+    def backend_why(self) -> None:
+        if not self.profile:
+            return
+        be = self.query_one("#backend", Select).value
+        why = self.runs_on(self.profile).get(str(be), "")
+        self.query_one("#backend-why", Static).update(Text(f"Not available: {why}", style="yellow") if why else "")
+
+    def suggest_name(self) -> str:
+        base = (self.profile or self.template or (self.recipe.name if self.recipe else "") or "workbench")
+        base = re.sub(r"[^a-z0-9-]", "-", base.lower()).strip("-")[:28] or "workbench"
+        name, n = base, 2
+        while name in self.taken:
+            name, n = f"{base}-{n}", n + 1
+        return name
+
+    @on(OptionList.OptionSelected, "#what")
+    @on(Button.Pressed, "#next")
+    @on(Input.Submitted, "#workspace")
+    @on(Input.Submitted, "#r-workspace")
+    def go_next(self) -> None:
+        if self.step == 1:
+            if not self.choice:
+                return
+            self.prepare_step2()
+            self.step = 2
+        elif self.step == 2:
+            if self.profile:
+                why = self.runs_on(self.profile).get(str(self.query_one("#backend", Select).value), "")
+                if why:
+                    self.notify(f"Can't run here: {why}", severity="error")
+                    return
+            if self.is_recipe and not self.recipe:
+                self.notify("Pick a recipe file first.", severity="error")
+                return
+            self.query_one("#name", Input).value = self.suggest_name()
+            self.step = 3
+        else:
+            return
         self.show_step()
 
     @on(Button.Pressed, "#back")
     def back(self) -> None:
-        self.step = 1
+        self.step = max(1, self.step - 1)
         self.show_step()
 
     @on(Button.Pressed, "#cancel")
@@ -310,6 +449,10 @@ class Wizard(ModalScreen):
 
     def key_escape(self) -> None:
         self.dismiss(None)
+
+    @property
+    def name_value(self) -> str:
+        return self.query_one("#name", Input).value.strip()
 
     @on(Input.Changed, "#recipe-path")
     def load_recipe(self, event: Input.Changed) -> None:
@@ -338,14 +481,20 @@ class Wizard(ModalScreen):
             box.mount(Input(placeholder="/path/to/folder", id=f"rd-{n}"))
 
     @on(Button.Pressed, "#ok")
-    @on(Input.Submitted, "#workspace")
-    @on(Input.Submitted, "#r-workspace")
+    @on(Input.Submitted, "#name")
     def create(self) -> None:
-        answer = {"name": self.name_value, "template": self.template, "variant": ""}
-        if self.kind == self.RECIPE:
-            if not self.recipe:
-                self.notify("Pick a recipe file first.", severity="error")
-                return
+        if self.step != 3:
+            return
+        name = self.name_value
+        if not INSTANCE_RE.match(name):
+            self.notify("Name: lowercase letters, digits and '-'.", severity="error")
+            return
+        if name in self.taken:
+            self.notify(f"Instance '{name}' already exists.", severity="error")
+            return
+        answer = {"name": name, "template": self.template, "variant": "",
+                  "build": self.query_one("#build-now", Checkbox).value}
+        if self.is_recipe:
             answer |= {"recipe": self.recipe,
                        "workspace": str(Path(self.query_one("#r-workspace", Input).value).expanduser()),
                        "data": {d["name"]: self.query_one(f"#rd-{n}", Input).value.strip()
@@ -353,8 +502,8 @@ class Wizard(ModalScreen):
         elif self.template:
             answer["variant"] = self.query_one("#variant", Select).value
         else:
-            answer |= {"backend": self.query_one("#backend", Select).value,
-                       "profile": self.query_one("#profile", Select).value,
+            answer |= {"backend": self.query_one("#backend", Select).value, "profile": self.profile,
+                       "frontend": self.query_one("#frontend", Select).value,
                        "workspace": str(Path(self.query_one("#workspace", Input).value).expanduser())}
         self.dismiss(answer)
 
@@ -384,9 +533,14 @@ class GeodatalabApp(App):
     #data-add Checkbox, #data-add Button { width: auto; }
     #data-add Button { margin: 1 0 0 1; }
     #data { height: auto; max-height: 12; }
-    #c-data, #limits { margin: 0 1; }
+    #c-data, #limits, #c-pkgs { margin: 0 1; }
+    #c-pkgs .hint { padding: 0 0 1 0; }
+    #pk-bundles { height: auto; max-height: 16; }
     #c-data .hint { padding: 0 0 1 0; }
     #monitor { padding: 0 1; }
+    #progress-row { height: 1; margin: 0 1 1 1; display: none; }
+    #progress-row.on { display: block; }
+    #progress-what { width: auto; padding-right: 2; }
     .m-head { padding-top: 1; height: auto; }
     .m-label { height: auto; margin-top: 1; }
     #m-graphs { height: auto; }
@@ -406,6 +560,11 @@ class GeodatalabApp(App):
     #tools .hint { padding-top: 0; }
     #dialog { width: 72; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2; border: thick $primary; background: $surface; }
     Ask, Wizard { align: center middle; }
+    #dialog.wizard { width: 60%; min-width: 104; }
+    #dialog.wizard.list { height: 60%; min-height: 32; }
+    #step1 { height: 1fr; min-height: 10; }
+    #what { width: 42; height: 100%; }
+    #details { width: 1fr; height: 100%; padding: 0 0 0 2; overflow-y: auto; }
     .step { height: auto; }
     #dialog .buttons { padding: 1 0 0 0; }
     #dialog .buttons Button { margin-right: 2; }
@@ -418,6 +577,7 @@ class GeodatalabApp(App):
         Binding("b", "build", "Build"), Binding("l", "lock", "Lock"), Binding("u", "update", "Update"),
         Binding("f", "follow", "Log"), Binding("n", "new", "New inst."), Binding("d", "delete", "Del inst."),
         Binding("k", "cleanup", "Free space", show=False), Binding("e", "export", "Export", show=False),
+        Binding("a", "app", "Open app", show=False),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -429,12 +589,14 @@ class GeodatalabApp(App):
         self.follow_stop: threading.Event | None = None
         self._following = ""
         self.monitor = Monitor()
+        self.busy = ""  # the operation running now ("" = none), see op()
+        self.app_news: dict[str, dict[str, str]] = {}  # instance -> {app: newer version} (Check for updates)
         self.theme = self.settings.gdl.get("theme") or "gruvbox"
         if self.theme not in self.available_themes:
             self.theme = "gruvbox"
 
     INSTANCE_ACTIONS = {"start", "stop", "restart", "open", "copy", "shell", "build", "lock", "update",
-                        "follow", "delete", "export"}
+                        "follow", "delete", "export", "app"}
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         """Instance commands are greyed out in the footer (None) until an instance exists."""
@@ -464,6 +626,10 @@ class GeodatalabApp(App):
                             yield Button(name.capitalize() if name != "copy" else "Copy URL", id=f"do-{name}",
                                          compact=True)
                         yield Button("New instance…", variant="primary", id="do-new", compact=True)
+                    with Horizontal(classes="buttons", id="app-buttons"):
+                        yield Button("Open app", variant="primary", id="do-app", compact=True)
+                        yield Button("Check for updates", id="do-appcheck", compact=True)
+                        yield Button("Add to app menu", id="do-menu", compact=True)
                     with Horizontal(classes="buttons"):
                         yield Button("Export recipe…", id="do-export", compact=True)
                 with TabPane("Monitor", id="tab-monitor"), VerticalScroll(id="monitor"):
@@ -492,11 +658,11 @@ class GeodatalabApp(App):
                         yield Select(options(BACKENDS), allow_blank=False, id="f-backend", classes="wb")
                         yield Label("Profile", classes="wb")
                         yield Select(options(PROFILES), allow_blank=False, id="f-profile", classes="wb")
-                        yield Label("Mode", classes="wb")
-                        yield Select(options(MODES), allow_blank=False, id="f-mode", classes="wb")
+                        yield Label("Front end", classes="wb")
+                        yield Select(options(FRONTENDS), allow_blank=False, id="f-frontend", classes="wb")
                         yield Label("Image", classes="svc")
                         yield Input(id="f-image", classes="svc", placeholder="e.g. docker.io/postgis/postgis:17-3.5-alpine")
-                        yield Label("Port");      yield Input(id="f-port", type="integer")
+                        yield Label("Port", id="l-port"); yield Input(id="f-port", type="integer")
                         yield Label("Environment", classes="svc")
                         yield Input(id="f-env", classes="svc", placeholder="KEY=value; KEY2=value")
                         yield Label("Workspace", classes="wb"); yield Input(id="f-workspace", classes="wb")
@@ -504,6 +670,10 @@ class GeodatalabApp(App):
                         yield Input(id="f-open", classes="wb", placeholder="workspace, data/<name> or empty")
                         yield Label("Image tag", classes="wb")
                         yield Input(id="f-image_tag", classes="wb", placeholder="container: latest")
+                        yield Label("App settings", classes="wb app", id="l-app_profile")
+                        yield Select([("Your normal QGIS / GRASS settings and plugins", ""),
+                                      ("Own for this instance (kept in .gdl/<name>/app-profile)", "own")],
+                                     allow_blank=False, id="f-app_profile", classes="wb app")
                     with Collapsible(title="Container limits", id="limits"):
                         with Grid(classes="form"):
                             yield Label("Shared mem."); yield Input(id="f-shm_size", placeholder="/dev/shm, e.g. 2g")
@@ -512,6 +682,16 @@ class GeodatalabApp(App):
                             yield Label("CPUs");        yield Input(id="f-cpus", placeholder="e.g. 6")
                     with Horizontal(classes="buttons"):
                         yield Button("Save", variant="primary", id="save", compact=True)
+                    with Collapsible(title="Packages", id="c-pkgs"):
+                        yield Static("pixi only. Tick bundles, add any conda-forge package (or pypi:<name>), "
+                                     "Apply: the instance gets its own env (locked for this machine, current "
+                                     "versions kept) and is rebuilt. Other instances are not affected.",
+                                     classes="hint", id="pk-hint")
+                        yield SelectionList(id="pk-bundles")
+                        yield Input(id="pk-extras", placeholder="extra packages, e.g. qgis \"pyproj>=3.7\" pypi:viewinline")
+                        with Horizontal(classes="buttons"):
+                            yield Button("Apply…", variant="primary", id="pk-apply", compact=True)
+                            yield Button("Back to the profile…", id="pk-reset", compact=True)
                     with Collapsible(title="Data folders", id="c-data"):
                         yield Static("Mounted at data/<name> next to the workspace. Changes here are saved "
                                      "at once (restart to apply).", classes="hint")
@@ -535,6 +715,9 @@ class GeodatalabApp(App):
                         with Horizontal(classes="buttons"):
                             yield Button("Free disk space…", id="do-cleanup", compact=True)
                 with TabPane("GDL Activity", id="tab-activity"):
+                    with Horizontal(id="progress-row"):
+                        yield Static(id="progress-what")
+                        yield ProgressBar(id="progress", show_eta=False)
                     yield RichLog(id="activity", wrap=True, max_lines=5000)
                 with TabPane("GDL Settings", id="tab-gdl"), VerticalScroll(id="gdl-settings"):
                     yield Static("Settings for gdl itself — they apply to every instance.", classes="hint")
@@ -599,14 +782,25 @@ class GeodatalabApp(App):
             be = backend_for(self.settings, inst)
             running = be.is_running()
             kind = inst.template if inst.is_service else inst.backend
-            rows.append((n, kind, str(inst.port), (be.health() or "running") if running else "stopped"))
+            if not inst.is_service and inst.frontend == "none" and instance_apps(inst):  # a GUI app instance
+                state = "open" if be.apps_running() else "closed"
+            else:
+                state = (be.health() or "running") if running else ("app open" if be.apps_running() else "stopped")
+            rows.append((n, kind, str(inst.port) if inst.needs_port else "—", state))
         url, be, i = "", self.backend(), self.inst
         try:
             if i.is_service:  # connection info is useful even while stopped
                 url = f"{be.url()}\n{service_url(i, internal=True)}"
-            elif be.is_running() and i.mode != "idle":
+            elif be.is_running() and i.frontend != "none":
                 url = be.url()
             extra = be.status()
+            if apps := instance_apps(i):
+                vers, opened, newer = be.app_versions(), be.apps_running(), self.app_news.get(i.name, {})
+                extra = [f"App:      {a['label']} {vers.get(a['label'], '(not installed — build it)')}"
+                         + ("  · open" if a["label"] in opened else "")
+                         + (f"  · {newer[a['label']]} available: Update (u)" if a["label"] in newer
+                            and newer[a["label"]] != vers.get(a["label"]) else "")
+                         for a in apps] + extra
         except GdlError as e:
             extra = [str(e)]
         self.call_from_thread(self.paint_states, rows, url, extra)
@@ -614,7 +808,8 @@ class GeodatalabApp(App):
     def paint_states(self, rows, url, extra) -> None:
         self.refresh_bindings()  # instances may have appeared/disappeared
         table = self.query_one("#instances", DataTable)
-        colours = {"healthy": "green", "running": "green", "starting": "yellow", "stopped": "red"}
+        colours = {"healthy": "green", "running": "green", "starting": "yellow", "stopped": "red", "app open": "green",
+                   "open": "green", "closed": "dim"}
         cells = [(r[0], r[1], r[2], Text(r[3], style=colours.get(r[3], "yellow"))) for r in rows]
         names = [r[0] for r in rows]
         if names != [k.value for k in table.rows]:  # instances added/removed: rebuild
@@ -630,12 +825,23 @@ class GeodatalabApp(App):
         empty = self.current not in names
         for b in ("start", "stop", "restart", "open", "copy", "export"):  # nothing to act on yet
             self.query_one(f"#do-{b}").display = not empty
+        apps = [] if empty else instance_apps(self.inst)
+        self.query_one("#app-buttons").display = bool(apps)
+        if apps and self.inst.frontend == "none":  # just an app: nothing to start, stop or browse
+            for b in ("start", "stop", "restart", "open", "copy"):
+                self.query_one(f"#do-{b}").display = False
+        if apps:
+            self.query_one("#do-app", Button).label = f"Open {apps[0]['label']}" if len(apps) == 1 else "Open app"
+            menu = self.query_one("#do-menu", Button)
+            menu.display = sys.platform.startswith("linux")
+            menu.label = "Remove from app menu" if self.backend().in_menu() else "Add to app menu"
         if empty:
             self.query_one("#overview", Static).update(Text.assemble(
                 ("Welcome to geodatalab", "bold"), "\n\nNo instances yet. Press ", ("n", "bold"),
-                " (or New instance below) to create one:\n",
-                "  • a workbench: JupyterLab + GIS stack, on pixi or in a container\n",
-                "  • a service from a template, such as a PostGIS database"))
+                " (or New instance below) and pick what you want to do:\n",
+                "  • work with data: forestry, remote sensing, climate, cartography, … or just Python\n",
+                "  • run a service, such as a PostGIS database\n",
+                "  • bring an environment from a recipe file"))
             return
         i = self.inst
         state = dict((r[0], r[3]) for r in rows).get(self.current, "?")
@@ -644,11 +850,17 @@ class GeodatalabApp(App):
             local, internal = (url.split("\n") + [""])[:2]
             lines = [Text.assemble((i.name, "bold"), f"   {i.template} · {i.image} · port {i.port}"),
                      Text.assemble("State:      ", (state, colours.get(state, "yellow"))),
-                     Text.assemble("This machine: ", (local, "bold"), "   (pixi workbenches, desktop apps)"),
+                     Text.assemble("This machine: ", (local, "bold"), "   (pixi workbenches, GUI apps)"),
                      Text.assemble("Containers:   ", (internal, "bold"), "   (container workbenches)"),
                      Text(f"In notebooks: os.environ['GDL_SERVICE_{i.name.upper().replace('-', '_')}']")]
+        elif i.frontend == "none" and instance_apps(i):  # a GUI app: no server, port or URL
+            lines = [Text.assemble((i.name, "bold"), f"   {i.backend} · {i.profile} · GUI app"),
+                     Text.assemble("State:      ", (state, colours.get(state, "yellow")),
+                                   "   (Open it with a — installs it first if needed)" if state == "closed" else ""),
+                     Text.assemble("Workspace:  ", i.workspace or ("not set", "red"))]
         else:
-            lines = [Text.assemble((i.name, "bold"), f"   {i.backend} · {i.profile} · mode {i.mode} · port {i.port}"),
+            lines = [Text.assemble((i.name, "bold"), f"   {i.backend} · {i.profile} · {i.frontend}"
+                                   + (f" · port {i.port}" if i.needs_port else "")),
                      Text.assemble("State:      ", (state, colours.get(state, "yellow"))),
                      Text.assemble("URL:        ", (url, f"link {url}") if url else "—"),
                      Text.assemble("Workspace:  ", i.workspace or ("not set", "red"))]
@@ -760,8 +972,12 @@ class GeodatalabApp(App):
             w.display = not i.is_service
         for w in self.query(".svc"):
             w.display = i.is_service
-        for key in ("backend", "profile", "mode"):
+        for key in ("backend", "profile", "app_profile"):
             self.query_one(f"#f-{key}", Select).value = getattr(i, key)
+        for w in self.query(".app"):
+            w.display = bool(instance_apps(i))
+        self.container_fields(i.backend if not i.is_service else "container")
+        self.frontend_choices(i.profile, i.frontend)
         for key in ("port", "workspace", "open", "image_tag", "image", "shm_size", "memory", "memory_reserve", "cpus"):
             self.query_one(f"#f-{key}", Input).value = str(getattr(i, key))
         self.query_one("#f-env", Input).value = "; ".join(f"{k}={v}" for k, v in i.env.items())
@@ -771,6 +987,38 @@ class GeodatalabApp(App):
         for d in i.data:
             table.add_row(d.name, "yes" if d.ro else "", d.path, key=d.name)
         self.query_one("#c-data", Collapsible).title = f"Data folders ({len(i.data)})" if i.data else "Data folders"
+        self.show_packages(i)
+
+    def show_packages(self, i: Instance) -> None:
+        self.query_one("#c-pkgs").display = not i.is_service and i.backend == "pixi"
+        if i.is_service or i.backend != "pixi":
+            return
+        picked, extras = packages.current(i)
+        sl = self.query_one("#pk-bundles", SelectionList)
+        sl.clear_options()
+        sl.add_options([(f"{b:12} {packages.describe(b)}", b, b in picked) for b in packages.bundles()])
+        self.query_one("#pk-extras", Input).value = " ".join(extras)
+        own = picked != list(profile_info(i.profile).get("bundles", [])) or extras
+        self.query_one("#c-pkgs", Collapsible).title = "Packages (own mix)" if own else "Packages"
+
+    def apply_packages(self, picked: list[str], extras: list[str]) -> None:
+        i = self.inst
+        change = packages.diff(i, picked, extras)
+        if not change:
+            self.notify("No changes to apply.")
+            return
+        self.push_screen(Ask(f"Change the packages of '{i.name}' ({change}), solve and rebuild its env?"),
+                         lambda ok: ok and self.op(f"Packages {change}", "apply_packages",
+                                                   picked=picked, extras=extras))
+
+    @on(Button.Pressed, "#pk-apply")
+    def _pk_apply(self) -> None:
+        self.apply_packages(list(self.query_one("#pk-bundles", SelectionList).selected),
+                            packages.parse_extras(self.query_one("#pk-extras", Input).value))
+
+    @on(Button.Pressed, "#pk-reset")
+    def _pk_reset(self) -> None:
+        self.apply_packages(list(profile_info(self.inst.profile).get("bundles", [])), [])
 
     @on(DataTable.RowHighlighted, "#instances")
     def pick(self, event: DataTable.RowHighlighted) -> None:
@@ -787,12 +1035,44 @@ class GeodatalabApp(App):
     def say(self, msg: str, style: str = "") -> None:
         self.query_one("#activity", RichLog).write(Text(msg, style=style))
 
-    @work(thread=True, exclusive=True, group="op")
     def op(self, title: str, method: str, **kwargs) -> None:
+        """Run a backend operation in a worker — one at a time: a thread can't be cancelled,
+        so e.g. Start while a Build still installs would run against a half-built env."""
+        if self.busy:
+            self.notify(f"Still busy: {self.busy}. Wait for it to finish (GDL Activity).", severity="warning")
+            return
+        self.busy = f"{title} [{self.current}]"
+        self._op(title, method, **kwargs)
+
+    @work(thread=True, group="op")
+    def _op(self, title: str, method: str, **kwargs) -> None:
+        backends.progress_hook = lambda done, total, what: self.call_from_thread(self.show_progress, done, total, what)
+        try:
+            self._op_body(title, method, **kwargs)
+        finally:
+            backends.progress_hook = None
+            self.call_from_thread(self.show_progress, 0, -1, "")
+            self.call_from_thread(setattr, self, "busy", "")
+
+    def show_progress(self, done: int, total: int, what: str) -> None:
+        """total > 0: a measured bar; 0: busy without a measure (solving); -1: hide."""
+        row, bar = self.query_one("#progress-row"), self.query_one("#progress", ProgressBar)
+        row.set_class(total >= 0, "on")
+        if total < 0:
+            return
+        bar.update(total=total or None, progress=done)
+        unit = f"  {done}/{total} packages" if "Installing" in what and total else ""
+        self.query_one("#progress-what", Static).update(Text(f"{what}{unit}", style="bold"))
+
+    def _op_body(self, title: str, method: str, **kwargs) -> None:
         self.call_from_thread(setattr, self.query_one("#tabs", TabbedContent), "active", "tab-activity")
         self.call_from_thread(self.say, f"▶ {title}  [{self.current}]", "bold cyan")
         try:
-            getattr(self.backend(), method)(lambda line: self.call_from_thread(self.say, line), **kwargs)
+            out = lambda line: self.call_from_thread(self.say, line)  # noqa: E731
+            if method == "apply_packages":
+                packages.apply(self.settings, self.inst, out=out, **kwargs)
+            else:
+                getattr(self.backend(), method)(out, **kwargs)
             self.call_from_thread(self.say, f"✔ {title} done", "bold green")
         except GdlError as e:
             self.call_from_thread(self.say, str(e), "bold red")
@@ -862,6 +1142,66 @@ class GeodatalabApp(App):
     def _b6(self): self.action_new()
     @on(Button.Pressed, "#do-export")
     def _b7(self): self.action_export()
+    @on(Button.Pressed, "#do-app")
+    def _open_app_button(self): self.action_app()
+    @on(Button.Pressed, "#do-appcheck")
+    def _check_updates_button(self): self.check_app_updates()
+
+    @on(Button.Pressed, "#do-menu")
+    def toggle_menu(self) -> None:
+        be = self.backend()
+        try:
+            if be.in_menu():
+                be.remove_from_menu(lambda line: self.notify(line))
+            else:
+                be.add_to_menu(lambda line: self.notify(line + " It may take a moment to show up.", timeout=8))
+        except GdlError as e:
+            self.notify(str(e), severity="error")
+        self.refresh_states()
+
+    def action_app(self) -> None:
+        """Open the instance's GUI app (with several: the next one not open yet)."""
+        apps = instance_apps(self.inst)
+        if not apps:
+            self.notify("No GUI app here. Pixi workbenches can add one in Settings → Packages "
+                        "(qgis, qgis-ltr, grass).", severity="warning", timeout=8)
+            return
+        be = self.backend()
+        opened = be.apps_running()
+        app = next((a for a in apps if a["label"] not in opened), apps[0])
+        if not be.installed():  # first time: a build, with its progress in GDL Activity
+            self.op(f"Open {app['label']}", "launch", label=app["label"])
+        elif app["label"] in opened:
+            self.notify(f"{app['label']} is already open (it may be behind other windows or on another desktop).")
+        else:
+            self.notify(f"Opening {app['label']} … the window takes a few seconds.", timeout=6)
+            self.open_app(self.current, app["label"])
+
+    @work(thread=True, group="app")
+    def open_app(self, name: str, label: str) -> None:
+        """Open a GUI app without the operation machinery: no tab switch, no busy lock."""
+        def fail(msg: str) -> None:
+            self.call_from_thread(self.say, msg, "bold red")
+            self.call_from_thread(self.notify, msg.splitlines()[0] + " (details in GDL Activity)", severity="error",
+                                  timeout=10)
+        try:
+            backend_for(self.settings, self.settings.get(name)).launch(
+                lambda line: self.call_from_thread(self.say, line), label, watch=fail)
+        except GdlError as e:
+            fail(str(e))
+        self.call_from_thread(self.refresh_states)
+
+    @work(thread=True, exclusive=True, group="appcheck")
+    def check_app_updates(self) -> None:
+        name, be = self.current, self.backend()
+        self.call_from_thread(self.notify, "Asking the channels for newer releases…", timeout=4)
+        newer = be.app_updates()
+        self.app_news[name] = newer
+        vers = be.app_versions()
+        msg = ", ".join(f"{k} {vers.get(k, '?')} → {v}" for k, v in newer.items() if v != vers.get(k)) \
+            or "Up to date on its release line."
+        self.call_from_thread(self.notify, msg + ("  Update (u) installs it." if newer else ""), timeout=10)
+        self.call_from_thread(self.refresh_states)
     @on(Button.Pressed, "#do-cleanup")
     def _b8(self): self.action_cleanup()
 
@@ -985,21 +1325,28 @@ class GeodatalabApp(App):
                     inst = import_recipe(self.settings, answer["recipe"], name, answer["workspace"],
                                          answer["data"])
                     self.current = inst.name
-                    self.notify(f"Created '{name}' from the recipe on port {inst.port}. Building its env …")
+                    self.notify(f"Created '{name}' from the recipe" + (f" on port {inst.port}." if inst.needs_port else ".")
+                                + (" Building its env …" if answer.get("build", True) else " Build it with b."))
                     self.show_instance()
                     self.refresh_states()
-                    self.action_build()
+                    if answer.get("build", True):
+                        self.action_build()
                     return
                 inst = self.settings.new_instance(name, answer["template"], answer["variant"])
                 if not inst.is_service:
                     inst = self.settings.update(inst, backend=answer["backend"], profile=answer["profile"],
+                                                frontend=answer.get("frontend") or default_frontend(answer["profile"]),
                                                 workspace=answer["workspace"])
                 self.current = inst.name
+                building = not inst.is_service and answer.get("build")
                 what = f"{inst.template} service" if inst.is_service else "workbench"
-                hint = "Start it with s." if inst.is_service else "Build it with b, then start with s."
-                self.notify(f"Created {what} '{name}' on port {inst.port}. {hint}")
+                hint = ("Start it with s." if inst.is_service else "Building it …" if building
+                        else "Build it with b, then start with s.")
+                self.notify(f"Created {what} '{name}'" + (f" on port {inst.port}" if inst.needs_port else "") + f". {hint}")
                 self.show_instance()
                 self.refresh_states()
+                if building:
+                    self.action_build()
             except GdlError as e:
                 self.notify(str(e), severity="error")
         names = self.names()
@@ -1051,10 +1398,11 @@ class GeodatalabApp(App):
                     env[k.strip()] = v.strip()
             values["env"], values["backend"], values["workspace"] = env, i.backend, i.workspace
         else:
-            values = {k: self.query_one(f"#f-{k}", Select).value for k in ("backend", "profile", "mode")}
+            values = {k: self.query_one(f"#f-{k}", Select).value for k in ("backend", "profile", "frontend", "app_profile")}
             values |= {k: self.query_one(f"#f-{k}", Input).value.strip()
                        for k in ("workspace", "open", "image_tag", *common)}
-        values["port"] = int(self.query_one("#f-port", Input).value)
+        port = self.query_one("#f-port", Input)
+        values["port"] = int(port.value) if port.display or port.value.strip() else 0
         values["workspace"] = str(Path(values["workspace"]).expanduser()) if values["workspace"] else ""
         return values
 
@@ -1109,6 +1457,50 @@ class GeodatalabApp(App):
     def gdl_where(self) -> None:
         where = f"Now: {Pixi.envs_dir()}"  # asks pixi (a fraction of a second)
         self.call_from_thread(self.query_one("#g-where", Static).update, Text(where))
+
+    def frontend_choices(self, profile: str, value: str) -> None:
+        """Offer only the front ends this profile has packages for."""
+        sel = self.query_one("#f-frontend", Select)
+        allowed = instance_frontends(dataclasses.replace(self.inst, profile=profile)) \
+            if self.current in self.names() else profile_frontends(profile)
+        sel.set_options([(f"{k}  —  {FRONTENDS[k]}", k) for k in allowed])
+        sel.value = value if value in allowed else allowed[0]
+        self.port_visibility()
+
+    @on(Select.Changed, "#f-frontend")
+    def port_visibility(self) -> None:
+        """No front end, nothing listening: no port to set (services always have one)."""
+        if self.current not in self.names():
+            return
+        fe = self.query_one("#f-frontend", Select).value
+        show = self.inst.is_service or fe not in ("none", Select.BLANK)
+        self.query_one("#l-port").display = self.query_one("#f-port").display = show
+        port = self.query_one("#f-port", Input)
+        if show and port.value.strip() in ("", "0"):  # just got a front end: suggest a free port
+            port.value = str(self.settings.free_port(exclude=self.current))
+
+    CONTAINER_ONLY = ("image_tag", "shm_size", "memory", "memory_reserve", "cpus")
+
+    def container_fields(self, backend: str) -> None:
+        """Image tag and container limits mean nothing to a pixi env: greyed out there."""
+        off = backend != "container"
+        for k in self.CONTAINER_ONLY:
+            self.query_one(f"#f-{k}", Input).disabled = off
+        self.query_one("#limits", Collapsible).title = "Container limits" + ("  (container only)" if off else "")
+
+    @on(Select.Changed, "#f-backend")
+    def backend_changed(self) -> None:
+        be = self.query_one("#f-backend", Select).value
+        if be != Select.BLANK and self.current in self.names() and not self.inst.is_service:
+            self.container_fields(str(be))
+
+    @on(Select.Changed, "#f-profile")
+    def profile_changed(self) -> None:
+        # the Select's current value, not the event's: a queued event can be stale
+        # (e.g. the initial value, handled after show_instance filled in the instance)
+        profile = self.query_one("#f-profile", Select).value
+        if profile != Select.BLANK:
+            self.frontend_choices(str(profile), self.query_one("#f-frontend", Select).value)
 
     @on(Select.Changed, "#g-location")
     def gdl_folder_visibility(self) -> None:

@@ -16,6 +16,7 @@ anyio==4.16.0
     #   pycrdt-store
     #   pycrdt-websocket
     #   sqlite-anyio
+    #   starlette
 argon2-cffi==25.1.0
     # via jupyter-server
 argon2-cffi-bindings==26.2.0
@@ -41,7 +42,7 @@ beautifulsoup4==4.15.0
 bleach==6.4.0
     # via nbconvert
 bokeh==3.10.2
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 branca==0.8.2
     # via
     #   folium
@@ -68,8 +69,10 @@ click==8.5.1
     # via
     #   cligj
     #   dask
+    #   marimo
     #   rasterio
     #   rasterstats
+    #   uvicorn
     #   whitebox
 cligj==0.7.2
     # via rasterstats
@@ -88,21 +91,23 @@ contourpy==1.4.0
 cycler==0.12.1
     # via matplotlib
 dask==2026.8.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 debugpy==1.8.22
     # via ipykernel
 defusedxml==0.7.1
     # via nbconvert
+docutils==0.23
+    # via marimo
 duckdb==2.0.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 esda==2.10.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 executing==2.3.0
     # via stack-data
 fastjsonschema==2.22.3
     # via nbformat
 folium==1.0.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 fonttools==4.68.0
     # via matplotlib
 fqdn==1.6.0
@@ -112,17 +117,19 @@ fsspec==2026.9.0
 gast==0.7.0
     # via py2vega
 geoalchemy2==0.21.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 geopandas==1.2.0
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   esda
     #   libpysal
     #   momepy
 h11==0.16.0
-    # via httpcore
+    # via
+    #   httpcore
+    #   uvicorn
 h5py==3.16.0
-    # via -r requirements/lab.txt
+    # via -r requirements/institute.txt
 httpcore==1.0.9
     # via httpx
 httpx==0.28.1
@@ -137,10 +144,10 @@ imageio==2.38.2
     # via scikit-image
 ipykernel==7.4.0
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   jupyterlab
 ipyleaflet==0.20.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 ipython==9.18.1
     # via
     #   ipykernel
@@ -153,8 +160,12 @@ ipywidgets==8.1.9
     #   sidecar
 isoduration==20.11.0
     # via jsonschema
+itsdangerous==2.2.0
+    # via marimo
 jedi==0.20.1
-    # via ipython
+    # via
+    #   ipython
+    #   marimo
 jinja2==3.1.6
     # via
     #   bokeh
@@ -240,7 +251,7 @@ jupyter-ydoc==3.5.0
     #   jupytergis-lab
     #   jupytergis-qgis
 jupytergis==0.18.2
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 jupytergis-core==0.18.2
     # via
     #   jupytergis
@@ -253,7 +264,7 @@ jupytergis-qgis==0.18.2
     # via jupytergis
 jupyterlab==4.6.6
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   jupyter-collaboration
     #   jupytergis
 jupyterlab-pygments==0.3.0
@@ -272,7 +283,7 @@ lazy-loader==0.6
     # via scikit-image
 libpysal==4.15.1
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   esda
     #   mgwr
     #   momepy
@@ -282,13 +293,19 @@ llvmlite==0.50.0
     # via numba
 locket==1.0.0
     # via partd
+marimo==0.26.0
+    # via -r requirements/institute.txt
+markdown==3.11.4
+    # via
+    #   marimo
+    #   pymdown-extensions
 markupsafe==3.0.4
     # via
     #   jinja2
     #   nbconvert
 matplotlib==3.11.2
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   matplotlib-scalebar
     #   seaborn
 matplotlib-inline==0.2.2
@@ -296,16 +313,19 @@ matplotlib-inline==0.2.2
     #   ipykernel
     #   ipython
 matplotlib-scalebar==0.9.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 mgwr==2.2.1
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 mistune==3.4.0
     # via nbconvert
 momepy==1.0.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
+msgspec==0.22.0
+    # via marimo
 narwhals==2.28.0
     # via
     #   bokeh
+    #   marimo
     #   scikit-learn
 nbclient==0.11.0
     # via nbconvert
@@ -319,7 +339,7 @@ nbformat==5.11.1
 nest-asyncio2==1.7.4
     # via ipykernel
 netcdf4==1.7.5.1.post1
-    # via -r requirements/lab.txt
+    # via -r requirements/institute.txt
 networkx==3.7
     # via
     #   momepy
@@ -373,6 +393,7 @@ packaging==26.3
     #   jupyterlab-server
     #   lazy-loader
     #   libpysal
+    #   marimo
     #   matplotlib
     #   momepy
     #   nbconvert
@@ -415,9 +436,11 @@ prometheus-client==0.26.0
 prompt-toolkit==3.0.53
     # via ipython
 psutil==7.2.2
-    # via ipython
+    # via
+    #   ipython
+    #   marimo
 psycopg2-binary==2.9.13
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 ptyprocess==0.7.0
     # via
     #   pexpect
@@ -449,7 +472,10 @@ pygments==2.21.0
     # via
     #   ipython
     #   ipython-pygments-lexers
+    #   marimo
     #   nbconvert
+pymdown-extensions==11.0.2
+    # via marimo
 pyogrio==0.13.0
     # via
     #   geopandas
@@ -470,23 +496,28 @@ python-dateutil==4.0.0
     #   pandas
 python-json-logger==4.2.0
     # via jupyter-events
+python-multipart==0.0.34
+    # via marimo
 pyyaml==6.0.3
     # via
     #   bokeh
     #   dask
     #   jupyter-events
+    #   marimo
+    #   pymdown-extensions
 pyzmq==27.3.0
     # via
     #   ipykernel
     #   jupyter-client
     #   jupyter-server
+    #   marimo
 rasterio==1.5.2
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   rasterstats
     #   rioxarray
 rasterstats==0.21.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 reacttrs==0.2.1
     # via ypywidgets
 referencing==0.37.0
@@ -511,7 +542,7 @@ rfc3986-validator==0.1.1
 rfc3987-syntax==1.1.0
     # via jsonschema
 rioxarray==0.24.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 rpds-py==2026.9.1
     # via
     #   jsonschema
@@ -525,16 +556,16 @@ rpy2-rinterface==3.6.7
 rpy2-robjects==3.6.6
     # via rpy2
 scikit-image==0.26.0
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 scikit-learn==1.9.1
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   esda
     #   libpysal
     #   spreg
 scipy==1.18.1
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   esda
     #   libpysal
     #   mgwr
@@ -544,7 +575,7 @@ scipy==1.18.1
     #   spreg
     #   xarray-spatial
 seaborn==0.13.2
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 send2trash==2.2.0
     # via jupyter-server
 shapely==2.2.0
@@ -570,12 +601,14 @@ spreg==1.9.2
     #   spglm
 sqlalchemy==2.1.9
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   geoalchemy2
 sqlite-anyio==0.2.10
     # via pycrdt-store
 stack-data==0.6.3
     # via ipython
+starlette==1.10.0
+    # via marimo
 terminado==0.18.1
     # via
     #   jupyter-server
@@ -586,6 +619,8 @@ tifffile==2026.11.16
     # via scikit-image
 tinycss2==1.5.1
     # via bleach
+tomlkit==0.15.3
+    # via marimo
 toolz==1.2.0
     # via
     #   dask
@@ -643,6 +678,8 @@ urllib3==2.8.0
     # via
     #   requests
     #   xarray-spatial
+uvicorn==0.54.0
+    # via marimo
 wcwidth==0.9.4
     # via prompt-toolkit
 webcolors==25.10.0
@@ -655,19 +692,21 @@ webencodings==0.6.1
     #   tinycss2
 websocket-client==1.9.2
     # via jupyter-server
+websockets==17.4
+    # via marimo
 whitebox==2.3.6
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 whitebox-workflows==2.0.6
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 widgetsnbextension==4.0.16
     # via ipywidgets
 xarray==2026.9.0
     # via
-    #   -r requirements/kitchen.txt
+    #   -r requirements/institute.txt
     #   rioxarray
     #   xarray-spatial
 xarray-spatial==0.10.20
-    # via -r requirements/kitchen.txt
+    # via -r requirements/institute.txt
 xyzservices==2026.9.1
     # via
     #   bokeh

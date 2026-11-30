@@ -123,6 +123,7 @@ def delete_instance(settings: Settings, name: str, out: Out, keep_files: bool = 
                 item.action(out)
             except GdlError as e:  # e.g. a container of another checkout: report, still forget the instance
                 out(f"Could not remove {item.label}: {e}")
+    be.remove_from_menu(out)  # a menu entry of a gone instance would only fail
     if not keep_files:
         remove_state(inst)
     elif inst.state_dir.exists():  # out of the way of a new instance with this name; Free space lists it

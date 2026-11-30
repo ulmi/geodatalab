@@ -1,0 +1,321 @@
+# Profiles and the bundles they are made of — the single source of truth for
+# what goes into a workbench, on every backend.
+#
+#   pixi run lock    (or envs/pixi/gen_pixi.py) regenerates from this file:
+#     pixi.toml                       one pixi environment per profile
+#     requirements/<profile>.txt      pip list for the image (uv locks it)
+#     requirements/<profile>.system   system parts for the Dockerfile
+#
+# A bundle can have:
+#   pip     Python packages: pip in the image, the conda-forge package on pixi
+#           (names mapped by RENAME / PYPI_ONLY in gen_pixi.py)
+#   conda   pixi only: conda-forge packages that aren't pip packages
+#   system  container only, built by the Dockerfile: grass, saga, r, julia,
+#           or apt:<package> for a plain Debian package
+#   cran    R packages installed with Rscript after the build, skipping any
+#           already there (pixi gets most from conda-forge as r-*; the image
+#           compiles them); repos: CRAN + r-universe (lasR)
+#   duckdb  DuckDB extensions installed at build so they load offline: what
+#           follows INSTALL (e.g. "pdal FROM community"); smoke.py LOADs each
+#   check   import names tests/smoke.py checks
+#   check_r R packages tests/smoke.py loads with Rscript
+#   check_cli  commands tests/smoke.py runs with --version
+#   pixi_missing   why this bundle's checks are expected to fail on pixi
+#   container_missing   why the image can't have this bundle yet (container build refuses)
+#   channel  conda channel for this bundle's conda packages (e.g. QGIS LTR's label),
+#           added to the env's channels
+#   app     a GUI app the bundle provides (pixi env only); linux_env = variables it gets
+#           on Linux (unless you set them yourself): { label, command, package = the conda package whose version
+#           Overview shows and checks for updates }
+#
+# requirements/build.txt (pdal + pybind11) is added to every image on top.
+# Generated next to <profile>.txt: <profile>.system, <profile>.cran, <profile>.duckdb.
+#
+# Front ends: how you work with a workbench (per-instance setting). A profile
+# offers the front ends whose bundle it has, plus "none" (shell only).
+
+[frontend.jupyterlab]
+label = "JupyterLab"
+bundle = "jupyter"
+
+[frontend.marimo]
+label = "marimo (reactive Python notebooks)"
+bundle = "marimo"
+
+# ── bundles ────────────────────────────────────────────────────────────────────
+
+[bundle.base]
+description = "GDAL + PDAL (pixi; the image has them from its system packages)"
+conda = ["gdal", "pdal", "python-pdal", "ceres-solver=*=cpu*"]  # CPU-only ceres: the GPU build drags in CUDA
+check = ["pdal"]
+
+[bundle.jupyter]
+description = "JupyterLab"
+pip = ["jupyterlab", "ipykernel"]
+check = ["jupyterlab", "ipykernel"]
+
+[bundle.marimo]
+description = "marimo: reactive Python notebooks, stored as plain .py files"
+pip = ["marimo"]
+check = ["marimo"]
+
+[bundle.gis]
+description = "Python GIS: geopandas, rasterio, rioxarray, xarray, rasterstats, dask"
+pip = ["geopandas", "rasterio", "rioxarray", "xarray", "rasterstats", "dask", "scipy"]
+check = ["geopandas", "rasterio", "rioxarray", "xarray", "rasterstats", "dask", "scipy"]
+
+[bundle.jupytergis]
+description = "JupyterGIS: GIS layers and maps inside JupyterLab"
+pip = ["jupytergis"]
+check = ["jupytergis"]
+
+[bundle.maps]
+description = "Plots and web maps: matplotlib, seaborn, bokeh, folium, ipyleaflet"
+pip = ["folium", "ipyleaflet", "matplotlib", "matplotlib-scalebar", "seaborn", "bokeh"]
+check = ["folium", "ipyleaflet", "matplotlib", "matplotlib_scalebar", "seaborn", "bokeh"]
+
+[bundle.db]
+description = "Databases: DuckDB, SQLAlchemy, PostGIS driver (psycopg2 + GeoAlchemy2)"
+pip = ["SQLAlchemy", "duckdb", "psycopg2-binary", "GeoAlchemy2"]
+check = ["sqlalchemy", "duckdb", "psycopg2", "geoalchemy2"]
+
+[bundle.ml]
+description = "Analysis / ML: scikit-learn, scikit-image, xarray-spatial"
+pip = ["scikit-learn", "scikit-image", "xarray-spatial"]
+check = ["sklearn", "skimage", "xrspatial"]
+
+[bundle.pysal]
+description = "Spatial statistics (PySAL family): libpysal, esda, mgwr, momepy"
+pip = ["libpysal", "esda", "mgwr", "momepy"]
+check = ["libpysal", "esda", "mgwr", "momepy"]
+
+[bundle.whitebox]
+description = "WhiteboxTools + Whitebox Workflows"
+pip = ["whitebox", "whitebox-workflows"]
+check = ["whitebox", "whitebox_workflows"]
+
+[bundle.formats]
+description = "Scientific data formats: netCDF4, h5py"
+pip = ["netCDF4", "h5py"]
+check = ["netCDF4", "h5py"]
+
+[bundle.grass]
+description = "GRASS GIS + its Python API (pixi env: also the GUI app)"
+conda = ["grass"]
+system = ["grass"]
+check = ["grass.script"]
+app = { label = "GRASS GIS", command = "grass --gui", package = "grass" }
+
+[bundle.qgis]
+description = "QGIS, latest release (with GRASS in one env: use LTR)"
+conda = ["qgis"]
+check = ["qgis.core"]
+app = { label = "QGIS", command = "qgis", package = "qgis" }
+container_missing = "GUI app: pixi env only"
+
+[bundle.qgis-ltr]
+# The LTR line from main conda-forge (fast CDN). conda-forge/label/qgis_ltr has the newest
+# patch first but is served without the CDN (~13 KB/s on 2026-11-30: a 103 MB package
+# never finished). Move the pin when a new LTR line starts. macOS: no 3.44 that solves yet.
+description = "QGIS, long-term release (3.44 line)"
+conda = ["qgis=3.44.*"]
+check = ["qgis.core"]
+# Qt 5: no Wayland plugin, so X11/XWayland. (Its GLX failure was the env's old libdrm: GUI apps
+# get the system's libdrm, see Pixi.host_gpu_env.)
+app = { label = "QGIS LTR", command = "qgis", package = "qgis", linux_env = { QT_QPA_PLATFORM = "xcb" } }
+container_missing = "GUI app: pixi env only"
+
+[bundle.saga]
+description = "SAGA GIS + its Python API (container only)"
+system = ["saga"]
+check = ["PySAGA.saga_api"]
+pixi_missing = "SAGA not on conda-forge"
+
+[bundle.pydata]
+description = "pandas, numpy, matplotlib, scipy"
+pip = ["pandas", "numpy", "matplotlib", "scipy"]
+check = ["pandas", "numpy", "matplotlib", "scipy"]
+
+[bundle.r]
+description = "R + IRkernel (Jupyter kernel)"
+conda = ["r-base", "r-irkernel"]
+system = ["r"]
+
+[bundle.rpy2]
+description = "rpy2: R from Python (needs r)"
+pip = ["rpy2"]
+check = ["rpy2"]
+
+[bundle.julia]
+description = "Julia + IJulia (Jupyter kernel)"
+conda = ["julia"]
+system = ["julia"]
+
+[bundle.lidar]
+description = "Lidar point clouds: laspy + LAZ (lazrs); PDAL comes with base"
+pip = ["laspy", "lazrs"]
+check = ["laspy", "lazrs"]
+
+[bundle.forest]
+description = "Forest structure from ALS (pyforestscan), tree detection in aerial imagery (detectree)"
+pip = ["pyforestscan", "detectree"]
+check = ["pyforestscan", "detectree"]
+
+[bundle.terrain]
+description = "Terrain + hydrology: pysheds, xarray-spatial, pytopocomplexity, dsm2dtm"
+pip = ["pysheds", "xarray-spatial", "pytopocomplexity", "dsm2dtm"]
+check = ["pysheds.grid", "xrspatial", "pytopocomplexity", "dsm2dtm"]
+
+[bundle.stac]
+description = "Satellite imagery from STAC catalogues (pystac-client, odc-stac) + spectral indices (spyndex)"
+pip = ["pystac-client", "odc-stac", "spyndex"]
+check = ["pystac_client", "odc.stac", "spyndex"]
+
+[bundle.lidr]
+description = "R forestry lidar: lidR, lasR, terra, RStoolbox, ForestTools, rGEDI, rgeomorphon (needs r)"
+conda = ["r-lidr", "r-lasr", "r-terra", "r-rstoolbox",
+         # dependencies of the CRAN-only packages, so only they get built from source
+         "r-imager", "r-matrix", "r-hdf5r", "r-bit64", "r-curl", "r-data.table", "r-fs", "r-getpass",
+         "r-ggplot2", "r-jsonlite", "r-lazyeval", "r-rcolorbrewer", "r-r6",
+         "r-rcpp", "r-rcppparallel", "r-rcpparmadillo",
+         # rgeomorphon and GLCMTextures (ForestTools) compile C++
+         "c-compiler", "cxx-compiler", "make"]
+# image: Debian's prebuilt R packages for the heavy dependencies, so CRAN compiles only
+# lidR, rlas, lasR, RStoolbox, ForestTools, GLCMTextures, imager, rGEDI, rgeomorphon (+ dev libs for that)
+system = ["apt:r-cran-terra", "apt:r-cran-sf", "apt:r-cran-stars", "apt:r-cran-raster", "apt:r-cran-sp",
+          "apt:r-cran-data.table", "apt:r-cran-rcpp", "apt:r-cran-rcpparmadillo", "apt:r-cran-rcppparallel",
+          "apt:r-cran-rcppeigen", "apt:r-cran-bh", "apt:r-cran-classint", "apt:r-cran-glue", "apt:r-cran-lazyeval",
+          "apt:r-cran-rgl", "apt:r-cran-caret", "apt:r-cran-xml", "apt:r-cran-dplyr", "apt:r-cran-tidyr",
+          "apt:r-cran-reshape2", "apt:r-cran-ggplot2", "apt:r-cran-lifecycle", "apt:r-cran-exactextractr",
+          "apt:r-cran-magrittr", "apt:r-cran-hdf5r", "apt:r-cran-bit64", "apt:r-cran-curl", "apt:r-cran-fs",
+          "apt:r-cran-jsonlite", "apt:r-cran-polyclip", "apt:r-cran-png", "apt:r-cran-jpeg", "apt:r-cran-igraph",
+          "apt:libgdal-dev", "apt:libgeos-dev", "apt:libproj-dev", "apt:libudunits2-dev", "apt:libhdf5-dev",
+          "apt:libfftw3-dev", "apt:libtiff-dev", "apt:libpng-dev", "apt:libjpeg-dev", "apt:libx11-dev",
+          "apt:libcurl4-openssl-dev", "apt:libssl-dev", "apt:libxml2-dev", "apt:libsqlite3-dev"]
+cran = ["lidR", "lasR", "terra", "RStoolbox", "ForestTools", "rGEDI", "rgeomorphon"]
+check_r = ["lidR", "lasR", "terra", "RStoolbox", "ForestTools", "rGEDI", "rgeomorphon"]
+
+[bundle.gee]
+description = "Google Earth Engine: earthengine-api + geemap (needs a Google account)"
+pip = ["earthengine-api", "geemap"]
+check = ["ee", "geemap"]
+
+[bundle.data]
+description = "Fast tables and files: polars, pyarrow, pyogrio, dask-geopandas"
+pip = ["polars", "pyarrow", "pyogrio", "dask-geopandas"]
+check = ["polars", "pyarrow", "pyogrio", "dask_geopandas"]
+
+[bundle.cli]
+description = "Terminal tools: visidata (tables), viewinline (rasters/vectors in the terminal; chafa draws them)"
+pip = ["visidata", "standard-mailcap", "viewinline"]  # standard-mailcap: visidata needs it on Python 3.13
+conda = ["chafa"]
+system = ["apt:chafa"]
+check = ["visidata", "viewinline"]
+
+[bundle.duckdb]
+description = "DuckDB CLI + extensions that work offline: spatial, pdal (point clouds), raster (needs db)"
+conda = ["duckdb-cli"]
+system = ["duckdb"]   # image: the release binary at the venv's duckdb version (one extension folder)
+duckdb = ["spatial", "pdal FROM community", "raster FROM community"]
+check_cli = ["duckdb"]
+
+[bundle.climate]
+description = "Climate and weather: zarr, cfgrib (GRIB), cf-xarray, MetPy, Cartopy"
+pip = ["zarr", "cfgrib", "cf-xarray", "metpy", "cartopy"]
+check = ["zarr", "cfgrib", "cf_xarray", "metpy", "cartopy"]
+
+[bundle.osm]
+description = "OpenStreetMap + networks: osmnx, networkx, quackosm, pyrosm, pandana"
+pip = ["osmnx", "networkx", "quackosm", "pyrosm", "pandana"]
+check = ["osmnx", "networkx", "quackosm", "pyrosm", "pandana"]
+
+[bundle.leafmap]
+description = "leafmap: interactive maps in a few lines"
+pip = ["leafmap"]
+check = ["leafmap"]
+
+[bundle.webmaps]
+description = "Cartography + web maps: lonboard (deck.gl), contextily (basemaps), mapclassify"
+# no pydeck: it pins ipywidgets <8, which breaks JupyterLab 4 widgets; lonboard covers deck.gl
+# ipywidgets>=8: without it the solver picks 7 for this mix (JupyterLab 4 widgets need 8)
+pip = ["lonboard", "contextily", "mapclassify", "ipywidgets>=8"]
+check = ["lonboard", "contextily", "mapclassify"]
+
+# ── profiles ───────────────────────────────────────────────────────────────────
+# Order here = order in the manager. The first bundles' packages come first.
+# group: where the wizard lists it ("classic" = the original four; default: work with data).
+
+[profile.forestry]
+description = "Lidar + terrain + forest structure, R lidR/lasR, satellite indices"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "duckdb", "whitebox",
+           "lidar", "forest", "terrain", "stac", "r", "lidr"]
+
+[profile.remote-sensing]
+description = "Satellite imagery: STAC catalogues, spectral indices, Earth Engine, ML"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "formats", "stac", "gee"]
+
+[profile.data]
+description = "Data wrangling: DuckDB, polars, pyarrow, dask-geopandas + terminal tools"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "duckdb", "data", "cli"]
+
+[profile.climate]
+description = "Climate and weather: netCDF/GRIB/zarr, cf-xarray, MetPy, Cartopy"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "formats", "climate"]
+
+[profile.urban]
+description = "Networks and urban form: OpenStreetMap, osmnx, PySAL, momepy"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "pysal", "osm"]
+
+[profile.cartography]
+description = "Maps to show: leafmap, lonboard, basemaps, classification"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "leafmap", "webmaps"]
+
+[profile.teaching]
+description = "Light: JupyterLab + Python GIS + maps, quick to install on any laptop"
+bundles = ["jupyter", "marimo", "gis", "jupytergis", "maps", "leafmap"]
+
+[profile.minimal]
+description = "Just Python + pip, no front end: add what you need, use the shell"
+bundles = []
+
+# GUI apps (pixi env only). own_env = never part of the
+# shared pixi.toml/pixi.lock: each instance gets its own env, solved at Build.
+[profile.qgis]
+description = "QGIS, latest release"
+group = "gui"
+own_env = true
+bundles = ["qgis"]
+
+[profile.qgis-ltr]
+description = "QGIS, long-term release"
+group = "gui"
+own_env = true
+bundles = ["qgis-ltr"]
+
+[profile.grass-gis]
+description = "GRASS GIS with its GUI"
+group = "gui"
+own_env = true
+bundles = ["grass"]
+
+[profile.kitchen]
+description = "Python GIS + ML/spatial stats + JupyterLab + whitebox"
+group = "classic"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox"]
+
+[profile.lab]
+description = "kitchen + GRASS GIS + SAGA GIS"
+group = "classic"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox",
+           "formats", "grass", "saga"]
+
+[profile.institute]
+description = "lab + R + Julia"
+group = "classic"
+bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox",
+           "formats", "grass", "saga", "rpy2", "r", "julia"]
+
+[profile."r+julia"]
+description = "JupyterLab + R + Julia only"
+group = "classic"
+bundles = ["jupyter", "marimo", "pydata", "r", "julia"]

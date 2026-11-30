@@ -1,0 +1,3 @@
+# Constraints for the image's pip locks only (Container.lock passes -c; pixi ignores this).
+# Python bindings that must match a Debian trixie system library:
+gdal==3.10.3    # libgdal-dev in trixie; GDAL's bindings refuse a newer version than the C library

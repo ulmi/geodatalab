@@ -1,0 +1,30 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# data: Data wrangling: DuckDB, polars, pyarrow, dask-geopandas + terminal tools
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+polars
+pyarrow
+pyogrio
+dask-geopandas
+visidata
+standard-mailcap
+viewinline

@@ -1,0 +1,36 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# forestry: Lidar + terrain + forest structure, R lidR/lasR, satellite indices
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+whitebox
+whitebox-workflows
+laspy
+lazrs
+pyforestscan
+detectree
+pysheds
+xarray-spatial
+pytopocomplexity
+dsm2dtm
+pystac-client
+odc-stac
+spyndex

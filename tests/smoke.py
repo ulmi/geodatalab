@@ -13,39 +13,46 @@ import importlib
 import os
 import sys
 import time
+import tomllib
 import warnings
+from pathlib import Path
 
 warnings.filterwarnings("ignore")
 
 profile = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("GDL_PROFILE", "lab")
 backend = os.environ.get("GDL_BACKEND", "container")
 
-GIS = [
-    "geopandas", "rasterio", "rioxarray", "xarray", "jupyterlab", "jupytergis",
-    "ipykernel", "folium", "ipyleaflet", "matplotlib", "matplotlib_scalebar",
-    "rasterstats", "seaborn", "bokeh", "dask", "scipy", "sqlalchemy", "duckdb",
-    "sklearn", "skimage", "xrspatial", "libpysal", "esda", "mgwr", "momepy",
-    "whitebox", "whitebox_workflows", "pdal", "psycopg2", "geoalchemy2",
-]
-REQUIRED = {
-    "kitchen": GIS,
-    "lab": GIS + ["netCDF4", "h5py", "grass.script"],
-    "institute": GIS + ["netCDF4", "h5py", "grass.script", "rpy2"],
-    "r+julia": ["jupyterlab", "ipykernel", "pandas", "numpy", "matplotlib", "scipy"],
-}
-if profile not in REQUIRED:
+# What each profile promises: the `check` lists of its bundles in profiles.toml
+# (next to this file in the image, requirements/ in the repo).
+here = Path(__file__).resolve().parent
+src = next((p for p in (here / "profiles.toml", here.parent / "requirements" / "profiles.toml") if p.exists()), None)
+if src is None:
+    sys.exit("profiles.toml not found")
+data = tomllib.loads(src.read_text(encoding="utf-8"))
+if profile not in data.get("profile", {}):
     sys.exit(f"unknown profile {profile!r}")
 
-modules = list(REQUIRED[profile])
+modules: list[str] = []
 expected_missing: dict[str, str] = {}
+for name in data["profile"][profile]["bundles"]:
+    bundle = data["bundle"][name]
+    for mod in bundle.get("check", []):
+        if backend != "container" and bundle.get("pixi_missing"):
+            expected_missing[mod] = bundle["pixi_missing"]
+        elif mod not in modules:
+            modules.append(mod)
+r_packages: list[str] = []
+for name in data["profile"][profile]["bundles"]:
+    r_packages += [p for p in data["bundle"][name].get("check_r", []) if p not in r_packages]
+cli_tools: list[str] = []      # check_cli: commands that must run (`<tool> --version`)
+duckdb_ext: list[str] = []     # duckdb: extensions installed at build, LOADed offline here
+for name in data["profile"][profile]["bundles"]:
+    cli_tools += [t for t in data["bundle"][name].get("check_cli", []) if t not in cli_tools]
+    duckdb_ext += [e.split()[0] for e in data["bundle"][name].get("duckdb", []) if e.split()[0] not in duckdb_ext]
 if backend == "container":
-    modules.append("pylasr")
-    if profile in ("lab", "institute"):
-        modules.append("PySAGA.saga_api")
+    modules.append("pylasr")  # requirements/build.txt + lasR, in every image
 else:
     expected_missing["pylasr"] = "lasR not packaged for conda-forge"
-    if profile in ("lab", "institute"):
-        expected_missing["PySAGA"] = "SAGA not on conda-forge"
 
 # ── functional checks ─────────────────────────────────────────────────────────
 
@@ -147,6 +154,52 @@ for mod in modules:
         failed += 1
         print(f"  FAIL  {mod:<22} {type(exc).__name__}: {exc}")
 
+if r_packages:
+    import shutil, subprocess
+    rscript = shutil.which("Rscript")
+    for pkg in r_packages:
+        t0 = time.time()
+        r = subprocess.run([rscript, "-e", f"suppressMessages(library({pkg})); cat(format(packageVersion('{pkg}')))"],
+                           capture_output=True, text=True) if rscript else None
+        if r and r.returncode == 0:
+            print(f"  ok    R {pkg:<20} {r.stdout.strip()}  ({time.time() - t0:.1f}s)")
+        else:
+            failed += 1
+            print(f"  FAIL  R {pkg:<20} {(r.stderr.strip().splitlines() or ['?'])[-1] if r else 'no Rscript'}")
+
+if cli_tools:
+    import shutil, subprocess
+    for tool in cli_tools:
+        exe = shutil.which(tool)
+        if not exe and backend == "pixi" and sys.platform == "win32":
+            print(f"  skip  $ {tool:<20} expected on pixi/Windows: no conda-forge win-64 build")
+            continue
+        r = subprocess.run([exe, "--version"], capture_output=True, text=True) if exe else None
+        if r and r.returncode == 0:
+            print(f"  ok    $ {tool:<20} {(r.stdout.strip().splitlines() or [''])[0]}")
+        else:
+            failed += 1
+            print(f"  FAIL  $ {tool:<20} {'not on PATH' if not exe else (r.stderr.strip() or 'exit ' + str(r.returncode))}")
+
+if duckdb_ext:
+    try:
+        import duckdb
+        con = duckdb.connect()
+        con.execute("SET autoinstall_known_extensions = false")  # must already be on disk
+    except Exception as exc:  # noqa: BLE001
+        con, why = None, f"{type(exc).__name__}: {exc}"
+    for e in duckdb_ext:
+        try:
+            if con is None:
+                raise RuntimeError(why)
+            con.execute(f"LOAD {e}")
+            if e == "spatial":
+                assert con.execute("SELECT ST_AsText(ST_Point(1, 2))").fetchall()[0][0] == "POINT (1 2)"
+            print(f"  ok    duckdb {e:<15} loaded offline")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"  FAIL  duckdb {e:<15} {type(exc).__name__}: {str(exc).splitlines()[0]}")
+
 for mod, why in expected_missing.items():
     print(f"  skip  {mod:<22} expected on {backend}: {why}")
 
@@ -160,5 +213,6 @@ for var, val in sorted(os.environ.items()):
         print(f"  {'ok  ' if os.path.isdir(val) else 'warn'}  {var}={val}"
               f"{'  (empty)' if os.path.isdir(val) and not os.listdir(val) else ''}")
 
-print(f"\n{'FAILED' if failed else 'PASSED'}: {len(modules) - failed}/{len(modules)} modules")
+total = len(modules) + len(r_packages) + len(cli_tools) + len(duckdb_ext)
+print(f"\n{'FAILED' if failed else 'PASSED'}: {total - failed}/{total} checks")
 sys.exit(1 if failed else 0)

@@ -88,7 +88,7 @@ class Monitor:
             if s.cpu < 0:  # no cgroup total (pixi): the tree's sum
                 s.cpu = sum(p["cpu"] for p in s.procs)
             s.rss = sum(p["rss"] for p in s.procs)
-            if inst.mode != "idle":
+            if inst.frontend == "jupyterlab":  # notebooks come from Jupyter's API
                 s.kernels = self._kernels(be, s.procs)
         s.running = be.is_running()
         if not s.running:

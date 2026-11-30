@@ -14,10 +14,11 @@ services:
     image: geodatalab:${GDL_TAG:-latest}
     # container_name comes from the generated fragment (geodatalab / geodatalab-<instance>)
     ports:
-      - "${GDL_PORT:-8888}:8888"
+      # local only by default, like pixi workbenches and services; GDL_BIND=0.0.0.0 opens it to the network
+      - "${GDL_BIND:-127.0.0.1}:${GDL_PORT:-8888}:8888"
     environment:
       - JUPYTER_TOKEN=${JUPYTER_TOKEN:-}
-      - GDL_MODE=${GDL_MODE:-lab}
+      - GDL_FRONTEND=${GDL_FRONTEND:-jupyterlab}
       - GDL_ROOT=/gdl
       - GDL_WORKSPACE=/gdl/workspace
       - GDL_DATA=/gdl/data
@@ -25,7 +26,7 @@ services:
       - label=disable
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "[ \"${GDL_MODE:-lab}\" = idle ] || python3 -c \"import socket; socket.create_connection(('localhost', 8888), 2).close()\""]
+      test: ["CMD-SHELL", "[ \"${GDL_FRONTEND:-jupyterlab}\" = none ] || python3 -c \"import socket; socket.create_connection(('localhost', 8888), 2).close()\""]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import secrets
+import shlex
 import shutil
 import signal
 import subprocess
@@ -25,12 +26,76 @@ from pathlib import Path
 from typing import Callable
 
 from . import config
-from .config import (GDL_PYTHON, PROFILES, ROOT, STATE_ROOT, GdlError, Instance, Settings, noexec,
-                     pixi_env_location, port_open, write_pixi_env_location)
+from .config import (DUCKDB_INSTALL, FRONTENDS, GDL_PYTHON, R_INSTALL, ROOT, SHARED_PROFILES, STATE_ROOT, GdlError,
+                     Instance, Settings, container_missing, host_platform, noexec, pixi_env_location, pixi_platforms,
+                     lock_package_count, port_open, instance_apps, instance_field, instance_frontends, instance_has, own_env_profile,
+                     profile_has, profile_info, write_pixi_env_location)
 from .render import NETWORK, build_root, gdl_env, image, service_url, service_urls, write_fragment
 
 Out = Callable[[str], None]
+
+
+def gen():
+    """envs/pixi/gen_pixi.py: pixi.toml + requirements/<profile>.txt/.system from requirements/profiles.toml."""
+    spec = importlib.util.spec_from_file_location("gen_pixi", ROOT / "envs" / "pixi" / "gen_pixi.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 WIN = sys.platform == "win32"
+
+
+# ── Progress (the TUI's bar / the CLI's lines) ─────────────────────────────────
+# One operation runs at a time, so one hook: progress_hook(done, total, what);
+# total 0 = no measure (e.g. pixi solving), done == total = finished.
+progress_hook: Callable[[int, int, str], None] | None = None
+
+
+def progress(done: int, total: int, what: str) -> None:
+    if progress_hook:
+        try:
+            progress_hook(done, total, what)
+        except Exception:  # a display problem must never break a build
+            pass
+
+
+_STEP = re.compile(r"(?:STEP\s+|\[(?:[\w.-]+\s+)?)(\d+)/(\d+)")  # podman "STEP 5/30", docker "[stage 5/30]"
+
+
+def stepping(out: Out, what: str) -> Out:
+    """`out` that also reports container build steps as progress."""
+    def wrapped(line: str) -> None:
+        if m := _STEP.search(line):
+            progress(int(m.group(1)), int(m.group(2)), what)
+        out(line)
+    return wrapped
+
+
+# ── GPU access for GUI apps (Linux) ────────────────────────────────────────────
+
+RUSTICL_DRIVERS = {"amdgpu": "radeonsi", "i915": "iris", "xe": "iris"}  # kernel driver -> Mesa OpenCL driver
+
+
+def host_gpu_env(env: dict) -> dict:
+    """Let an app from a conda env use the system's Mesa driver (OpenGL and OpenCL): the system
+    Mesa needs the system's libdrm, but the env's older copy wins inside the env ("Could not
+    initialize GLX", "undefined symbol: amdgpu_va_manager_query_sw_info"). Variables already set win."""
+    add: dict[str, str] = {}
+    listing = capture(["ldconfig", "-p"]) or capture(["/sbin/ldconfig", "-p"])
+    libs = []
+    for name in ("libdrm.so.2", "libdrm_amdgpu.so.1"):
+        m = re.search(rf"^\s*{re.escape(name)} \((?:[^)]*x86-64[^)]*|[^)]*)\) => (\S+)$", listing, re.M)
+        if m and Path(m.group(1)).exists():
+            libs.append(m.group(1))
+    if libs:
+        add["LD_PRELOAD"] = ":".join(libs + [p for p in env.get("LD_PRELOAD", "").split(":") if p])
+    if "OCL_ICD_VENDORS" not in env and Path("/etc/OpenCL/vendors").is_dir():
+        add["OCL_ICD_VENDORS"] = "/etc/OpenCL/vendors"  # the env's loader only looks inside the env
+    if "RUSTICL_ENABLE" not in env:  # Mesa's OpenCL shows no GPU until told which drivers to use
+        drivers = {RUSTICL_DRIVERS[d.resolve().name] for d in Path("/sys/class/drm").glob("card*/device/driver")
+                   if d.resolve().name in RUSTICL_DRIVERS}
+        if drivers:
+            add["RUSTICL_ENABLE"] = ",".join(sorted(drivers))
+    return add
 
 
 # ── Process helpers ────────────────────────────────────────────────────────────
@@ -141,6 +206,14 @@ class Backend:
     def label(self) -> str: ...
     def is_running(self) -> bool: ...
     def installed(self) -> bool: ...  # built: env installed / image present
+    def apps_running(self) -> list[str]: return []  # GUI apps: pixi env only
+    def app_versions(self) -> dict[str, str]: return {}
+    def app_updates(self) -> dict[str, str]: return {}
+    def in_menu(self) -> bool: return False
+    def remove_from_menu(self, out: Out) -> None: return None
+
+    def launch(self, out: Out, label: str | None = None) -> None:
+        raise GdlError("GUI apps (QGIS, GRASS GIS): pixi env only.")
     def health(self) -> str: ...
     def start(self, out: Out) -> None: ...
     def stop(self, out: Out) -> None: ...
@@ -162,9 +235,21 @@ class Backend:
             self.start(out)
 
     def url(self) -> str:
+        if self.inst.frontend == "none":
+            return ""
         token = os.environ["JUPYTER_TOKEN"] if "JUPYTER_TOKEN" in os.environ else self.token()
-        base = f"http://localhost:{self.inst.port}/lab"
-        return f"{base}?token={token}" if token else base
+        if self.inst.frontend == "marimo":
+            base, param = f"http://localhost:{self.inst.port}/", "access_token"
+        else:
+            base, param = f"http://localhost:{self.inst.port}/lab", "token"
+        return f"{base}?{param}={token}" if token else base
+
+    def check_frontend(self) -> None:
+        """The instance's front end must be one its profile has packages for."""
+        if not self.inst.is_service and self.inst.frontend not in instance_frontends(self.inst):
+            have = ", ".join(instance_frontends(self.inst))
+            raise GdlError(f"Instance '{self.inst.name}' has no {FRONTENDS.get(self.inst.frontend, self.inst.frontend)}"
+                           f" (it offers: {have}). Pick another front end in Settings.")
 
     def restart(self, out: Out) -> None:
         if self.is_running():
@@ -219,7 +304,7 @@ class Container(Backend):
         inst = inst or self.inst
         frag = write_fragment(inst, None if inst.is_service else service_urls(self.settings, internal=True))
         env = {**os.environ, "PROFILE": inst.profile, "GDL_TAG": inst.image_tag or "latest",
-               "GDL_PORT": str(inst.port), "GDL_MODE": inst.mode}
+               "GDL_PORT": str(inst.port), "GDL_FRONTEND": inst.frontend}
         files = [] if inst.is_service else ["-f", str(ROOT / "compose.yml")]
         argv = [*detect_runtime()[1], "-p", inst.container_name, *files, "-f", str(frag), *args]
         return argv, env
@@ -292,12 +377,15 @@ class Container(Backend):
             self._run_compose(out, "pull")
             return
         profile = profile or self.inst.profile
+        if why := container_missing(profile):
+            raise GdlError(f"Profile '{profile}' can't be built as an image yet. {' '.join(why)}")
         tag = f"{date.today():%Y.%m}-{profile}"
         if not (ROOT / "requirements" / "locks" / f"{profile}.lock").exists():
             out(f"No lock file for '{profile}' — the build resolves the latest versions.")
         out(f"Building geodatalab:{tag} ...")
         target = dataclasses.replace(self.inst, profile=profile, image_tag=tag)
-        self._run_compose(out, "build", *(["--no-cache"] if no_cache else []), inst=target)
+        self._run_compose(stepping(out, f"Building image {tag}"), "build", *(["--no-cache"] if no_cache else []),
+                          inst=target)
         if subprocess.run([self.rt, "tag", f"geodatalab:{tag}", "geodatalab:latest"],
                           capture_output=True).returncode == 0:
             out("Tagged as geodatalab:latest")
@@ -309,10 +397,14 @@ class Container(Backend):
             raise GdlError("A service has nothing to lock. Update (u) pulls a newer image.")
         m = platform.machine().lower()  # x86_64 / aarch64 / arm64 (macOS) / amd64 (Windows)
         plat = f"{ {'amd64': 'x86_64', 'arm64': 'aarch64'}.get(m, m)}-manylinux_2_28"
+        gen().main([])  # requirements/<profile>.txt from profiles.toml
         (ROOT / "requirements" / "locks").mkdir(parents=True, exist_ok=True)
         for p in profiles:
+            if why := container_missing(p):
+                raise GdlError(f"Profile '{p}' has no image to lock. {' '.join(why)}")
             out(f"Locking {p} [python {GDL_PYTHON}, {plat}] ...")
             args = ["pip", "compile", "--quiet", f"requirements/{p}.txt", "requirements/build.txt",
+                    "-c", "requirements/image-constraints.txt",
                     "--python-version", GDL_PYTHON, "--python-platform", plat,
                     "--custom-compile-command", f"pixi run lock {p}", "-o", f"requirements/locks/{p}.lock"]
             if shutil.which("uv"):
@@ -352,12 +444,13 @@ class Container(Backend):
             raise GdlError(f"No '{want}' image yet ({img}). Build it first.")
         elif have not in (want, ""):
             raise GdlError(f"{img} is the '{have}' image, but this instance is '{want}'. Build it first.")
-        out(f"Starting [{image(self.inst)}, mode {self.inst.mode}, port {self.inst.port}] ...")
+        self.check_frontend()
+        out(f"Starting [{image(self.inst)}, front end {self.inst.frontend}, port {self.inst.port}] ...")
         self._run_compose(out, "up", "-d")
         self._wait(out)
 
     def _wait(self, out):
-        checked = (self.template.health if self.inst.is_service else self.inst.mode != "idle")
+        checked = (self.template.health if self.inst.is_service else self.inst.frontend != "none")
         for _ in range(45):
             h = self.health() if checked else ("healthy" if self.is_running() else "")
             if h == "healthy" or (h == "" and self.is_running() and not checked):
@@ -594,21 +687,20 @@ class Pixi(Backend):
             if other.backend == "pixi" and other.env_name == env and not be.owns_env() and be.is_running():
                 raise GdlError(f"Instance '{n}' is running from the '{env}' environment. Stop it first.")
 
-    def _gen(self):
-        spec = importlib.util.spec_from_file_location("gen_pixi", ROOT / "envs" / "pixi" / "gen_pixi.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-
     def lock(self, out, profiles):
         if self.owns_env():
             out(f"Re-solving the own env of '{self.inst.name}' to the latest versions ...")
             run(self.px("update", manifest=self.project()[0]), out, env=self.clean_env())
             out("Wrote its pixi.lock")
             return
-        self._gen().main([])
-        if len(profiles) >= len(PROFILES) or not self.LOCK.exists():
+        gen().main([])
+        if own_env_profile(self.inst.profile):
+            from .packages import solve_own
+            solve_own(self.settings, self.inst, list(profile_info(self.inst.profile).get("bundles", [])), [], out)
+            return
+        if len(profiles) >= len(SHARED_PROFILES) or not self.LOCK.exists():
             out("Solving all environments → pixi.lock ...")
+            progress(0, 0, "Solving all environments")
             run(self.px("lock"), out, env=self.clean_env())
         else:
             envs = [a for p in profiles for a in ("-e", dataclasses.replace(self.inst, profile=p).env_name)]
@@ -618,52 +710,115 @@ class Pixi(Backend):
 
     def _check_platform(self, inst: Instance) -> None:
         """Clear error for a profile pixi.toml doesn't offer on this machine."""
-        m = platform.machine().lower()
-        here = {("linux", "x86_64"): "linux-64", ("linux", "aarch64"): "linux-aarch64",
-                ("darwin", "arm64"): "osx-arm64", ("darwin", "x86_64"): "osx-64",
-                ("win32", "amd64"): "win-64"}.get((sys.platform, m), f"{sys.platform}-{m}")
+        here = host_platform()
         path, env = self.project(inst)
-        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
-        plats = (manifest.get("feature", {}).get(env, {}).get("platforms")
-                 or manifest["workspace"]["platforms"])
+        plats = pixi_platforms(inst.profile, path, env)
         if here not in plats:
             raise GdlError(f"Profile '{inst.profile}' is not available on pixi for {here} "
                            f"(only {', '.join(plats)}). Use the container backend or another profile.")
 
+    def _building(self) -> int | None:
+        """pid of a Build of this instance still running (TUI or CLI), else None."""
+        try:
+            pid = int(self._f("building").read_text())
+        except (OSError, ValueError):
+            return None
+        return pid if pid != os.getpid() and alive(pid) else None
+
+    def _refuse_while_building(self) -> None:
+        if pid := self._building():
+            raise GdlError(f"'{self.inst.name}' is still being built (pid {pid}). Wait for the build to finish.")
+
     def build(self, out, profile=None, no_cache=False):
+        self._refuse_while_building()
+        self.inst.state_dir.mkdir(parents=True, exist_ok=True)
+        self._f("building").write_text(str(os.getpid()))
+        try:
+            return self._build(out, profile, no_cache)
+        finally:
+            self._f("building").unlink(missing_ok=True)
+
+    def _build(self, out, profile=None, no_cache=False):
         profile = profile or self.inst.profile
         if self.owns_env():
             origin = (self.own_project(self.inst) / "profile").read_text().strip() \
                 if (self.own_project(self.inst) / "profile").exists() else profile
             if origin == profile:
+                self._resolve_if_stale(out)
                 return self._build_own(out)
-            out(f"Profile changed ({origin} → {profile}): back to the shared '{profile}' env.")
+            out(f"Profile changed ({origin} → {profile}): its own env goes.")
             shutil.rmtree(self.own_project(self.inst))
+            self._prefixes.pop(str(self.own_project(self.inst) / "pixi.toml"), None)
+        if own_env_profile(profile):  # GUI apps: always an own env, solved now
+            from .packages import solve_own
+            self.inst = self.settings.update(self.inst, profile=profile)
+            self._guard_apps()
+            solve_own(self.settings, self.inst, list(profile_info(profile).get("bundles", [])), [], out)
+            return self._build_own(out)
         self._check_platform(dataclasses.replace(self.inst, profile=profile))
         self._guard_env(profile)
-        if profile in ("lab", "institute"):
+        if profile_has(profile, "saga"):
             out("Note: SAGA GIS is not on conda-forge — use the container backend for SAGA.")
-        if self._gen().main(["--check"]) or not self.LOCK.exists():
+        if gen().main(["--check"]) or not self.LOCK.exists():
             out("pixi.toml is out of date with requirements/ — regenerating and re-locking.")
             self.lock(out, [profile])
         target = dataclasses.replace(self.inst, profile=profile)
         out(f"Installing environment '{target.env_name}' from pixi.lock ...")
-        run(self.px("install", "--locked", "-e", target.env_name), out, env=self.clean_env())
+        self._install(out, self.px("install", "--locked", "-e", target.env_name), self.LOCK, target.env_name,
+                      self.prefix(target), f"Installing '{target.env_name}'")
         self._post_install(out, target)
         self.settings.update(self.inst, profile=profile)
         out(f"Environment ready: {self.prefix(target)}")
 
+    def _resolve_if_stale(self, out) -> None:
+        """An own env made from bundles (Packages, GUI apps) whose definition in profiles.toml
+        changed since: solve it again (current versions kept where they still fit)."""
+        from .config import own_choice
+        from .packages import manifest, solve_own
+        choice = own_choice(self.inst)
+        if not choice:
+            return  # e.g. imported from a recipe: its exact lock stays
+        try:
+            want = manifest(self.inst, choice["bundles"], choice["extras"])
+        except GdlError:
+            return
+        path = self.own_project(self.inst) / "pixi.toml"
+        if path.read_text(encoding="utf-8") != want:
+            out("requirements/profiles.toml changed since this env was made: solving it again.")
+            solve_own(self.settings, self.inst, choice["bundles"], choice["extras"], out)
+
     def _build_own(self, out):
         self._check_platform(self.inst)
+        self._guard_apps()
         manifest, env = self.project()
         out(f"Installing the own env of '{self.inst.name}' from its pixi.lock ...")
-        run(self.px("install", "--locked", manifest=manifest), out, env=self.clean_env())
+        self._install(out, self.px("install", "--locked", manifest=manifest), manifest.parent / "pixi.lock",
+                      "default", self.prefix(), f"Installing the env of '{self.inst.name}'")
         self._post_install(out, self.inst)
         out(f"Environment ready: {self.prefix()}")
 
+    def _install(self, out, argv: list[str], lock: Path, env: str, prefix: Path, what: str) -> None:
+        """pixi install with progress: installed packages (conda-meta/*.json) of the lock's count."""
+        total = lock_package_count(lock, env, host_platform())
+        stop = threading.Event()
+
+        def watch() -> None:
+            while not stop.wait(0.5):
+                n = len(list((prefix / "conda-meta").glob("*.json")))
+                progress(min(n, total), total, what)
+        progress(0, total, what)
+        t = threading.Thread(target=watch, daemon=True)
+        t.start()
+        try:
+            run(argv, out, env=self.clean_env())
+        finally:
+            stop.set()
+            t.join()
+        progress(total, total, what)
+
     def _in_env(self, inst: Instance, *cmd: str) -> list[str]:
         manifest, env = self.project(inst)
-        return self.px("run", "--frozen", "-e", env, *cmd, manifest=manifest)
+        return self.px("run", "--as-is", "-e", env, *cmd, manifest=manifest)  # never installs behind our back
 
     def _post_install(self, out, inst):
         bridge = ("import pathlib, shutil, subprocess, sys, sysconfig\n"
@@ -674,7 +829,13 @@ class Pixi(Backend):
                   "    sys.path.append(p); import grass.script; print('GRASS Python API bridged:', p)\n")
         env = self.clean_env()
         run(self._in_env(inst, "python", "-c", bridge), out, env=env)
-        if inst.profile in ("institute", "r+julia"):
+        if cran := instance_field(inst, "cran"):
+            out(f"R packages not on conda-forge ({', '.join(cran)}) ...")
+            run(self._in_env(inst, "Rscript", "-e", R_INSTALL, *cran), out, env=env)
+        if exts := instance_field(inst, "duckdb"):
+            out("DuckDB extensions (so they load offline) ...")
+            run(self._in_env(inst, "python", "-c", DUCKDB_INSTALL, *exts), out, env=env)
+        if instance_has(inst, "julia"):
             out("Installing IJulia ...")
             try:
                 run(self._in_env(inst, "julia", "-e", "using Pkg; Pkg.add(\"IJulia\"); using IJulia"), out, env=env)
@@ -690,10 +851,14 @@ class Pixi(Backend):
         if self.is_running():
             out("Already running.")
             return
+        self._refuse_while_building()
+        if self.inst.frontend == "none" and instance_apps(self.inst):  # a GUI app instance: Start opens it
+            return self.launch(out)
         if not self.installed():
             raise GdlError(f"No pixi environment for profile '{self.inst.profile}'. Build it first.")
-        if self.inst.mode == "idle":
-            out("Mode is 'idle' — nothing to start on the pixi backend. Use the shell.")
+        self.check_frontend()
+        if self.inst.frontend == "none":
+            out("Front end is 'none' — nothing to start. Use the shell (h).")
             return
         if port_open(self.inst.port):
             raise GdlError(f"Port {self.inst.port} is already in use. Pick another port in Settings.")
@@ -709,18 +874,26 @@ class Pixi(Backend):
                 if not WIN:
                     tf.chmod(0o600)
             token = tf.read_text().strip()
-        args = ["jupyter", "lab", "--no-browser", f"--ip={os.environ.get('GDL_BIND', '127.0.0.1')}",
-                f"--port={self.inst.port}", f"--ServerApp.root_dir={root}", f"--IdentityProvider.token={token}"]
-        if self.inst.open and (root / self.inst.open).is_dir():
-            args.append(f"--ContentsManager.preferred_dir={self.inst.open}")
-        out(f"Starting [instance {self.inst.name}, env {self.inst.env_name}, port {self.inst.port}] ...")
+        bind, opened = os.environ.get("GDL_BIND", "127.0.0.1"), bool(self.inst.open and (root / self.inst.open).is_dir())
+        if self.inst.frontend == "marimo":  # its file browser starts in the working folder
+            args = ["marimo", "edit", "--headless", f"--host={bind}", f"--port={self.inst.port}",
+                    "--token", f"--token-password={token}", "--skip-update-check"]
+            cwd = root / self.inst.open if opened else root
+        else:
+            args = ["jupyter", "lab", "--no-browser", f"--ip={bind}", f"--port={self.inst.port}",
+                    f"--ServerApp.root_dir={root}", f"--IdentityProvider.token={token}"]
+            if opened:
+                args.append(f"--ContentsManager.preferred_dir={self.inst.open}")
+            cwd = root / "workspace"
+        out(f"Starting [instance {self.inst.name}, env {self.inst.env_name}, {self.inst.frontend}, "
+            f"port {self.inst.port}] ...")
         env = self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False)))
-        pid = spawn_detached(self._in_env(self.inst, *args), env, root / "workspace", self._f("jupyter.log"))
+        pid = spawn_detached(self._in_env(self.inst, *args), env, cwd, self._f("jupyter.log"))
         self._f("jupyter.pid").write_text(str(pid))
         for _ in range(120):
             if not alive(pid):
                 tail = self._f("jupyter.log").read_text(errors="replace").splitlines()[-20:]
-                raise GdlError("Jupyter exited:\n" + "\n".join(tail))
+                raise GdlError(f"{FRONTENDS.get(self.inst.frontend, 'The front end')} exited:\n" + "\n".join(tail))
             if port_open(self.inst.port):
                 out("Ready.")
                 return
@@ -744,13 +917,177 @@ class Pixi(Backend):
         ensure_workspace(self.inst, lambda _: None)
         root, _ = build_root(self.inst)
         manifest, env = self.project()
-        return (self.px("shell", "--frozen", "-e", env, manifest=manifest),
+        return (self.px("shell", "--as-is", "-e", env, manifest=manifest),
                 self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False))),
                 root / "workspace")
 
     def token(self):
         tf = self._f("token")
         return tf.read_text().strip() if self.is_running() and tf.exists() else ""
+
+    # ── GUI apps (pixi env only, next to any front end) ─────────────────────────
+
+    def _app_file(self, app: dict, ext: str) -> Path:
+        return self._f(f"app-{re.sub(r'[^a-z0-9]+', '-', app['label'].lower()).strip('-')}.{ext}")
+
+    def _app_pid(self, app: dict) -> int | None:
+        try:
+            pid = int(self._app_file(app, "pid").read_text())
+        except (OSError, ValueError):
+            return None
+        return pid if alive(pid) else None
+
+    def apps_running(self) -> list[str]:
+        return [a["label"] for a in instance_apps(self.inst) if self._app_pid(a)]
+
+    def _guard_apps(self) -> None:
+        if open_ := self.apps_running():
+            raise GdlError(f"{', '.join(open_)} of '{self.inst.name}' is open. Close it first.")
+
+    def app_env(self, root: Path) -> dict:
+        env = self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False)))
+        if self.inst.app_profile == "own":  # settings + plugins of this instance only
+            base = self.inst.state_dir / "app-profile"
+            for var, sub in (("QGIS_CUSTOM_CONFIG_PATH", "qgis"), ("GRASS_CONFIG_DIR", "grass")):
+                (base / sub).mkdir(parents=True, exist_ok=True)
+                env[var] = str(base / sub)
+        return env
+
+    def launch(self, out, label: str | None = None, watch: Callable[[str], None] | None = None) -> None:
+        """Open a GUI app of the instance (the first one unless `label` names one). With `watch`
+        (the TUI) return after a quick check and report a crash in the first ~20 s to watch(msg);
+        without (the CLI, which exits) wait 3 s for one."""
+        apps = instance_apps(self.inst)
+        app = next((a for a in apps if label in (None, a["label"])), None)
+        if not app:
+            raise GdlError(f"'{self.inst.name}' has no GUI app{f' {label}' if label else ''}. "
+                           "Add one in Settings → Packages (qgis, qgis-ltr, grass), pixi only.")
+        self._refuse_while_building()
+        if not self.installed():  # a GUI app: opening it is all you ask for, so build first
+            out(f"{app['label']} isn't installed yet: building its environment first.")
+            self.build(out)
+        if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            raise GdlError(f"No display here (DISPLAY / WAYLAND_DISPLAY unset): {app['label']} is a GUI app, "
+                           "so run gdl from a terminal in your graphical session.")
+        if pid := self._app_pid(app):
+            out(f"{app['label']} is already open (pid {pid}).")
+            return
+        ensure_workspace(self.inst, out)
+        root, warnings = build_root(self.inst)
+        for w in warnings:
+            out(w)
+        log = self._app_file(app, "log")
+        out(f"Opening {app['label']} [instance {self.inst.name}] ...")
+        env = self.app_env(root)
+        if sys.platform.startswith("linux"):
+            env.update({k: v for k, v in app.get("linux_env", {}).items() if k not in os.environ})  # e.g. LTR: X11
+            env.update(host_gpu_env(env))
+        pid = spawn_detached(self._in_env(self.inst, *shlex.split(app["command"])), env, root / "workspace", log)
+        self._app_file(app, "pid").write_text(str(pid))
+
+        def died() -> str:
+            return f"{app['label']} exited:\n" + "\n".join(log.read_text(errors="replace").splitlines()[-15:])
+        for _ in range(2 if watch else 6):  # an app that can't start usually dies within seconds
+            time.sleep(0.5)
+            if not alive(pid):
+                raise GdlError(died())
+        if watch:
+            def follow() -> None:
+                for _ in range(40):
+                    time.sleep(0.5)
+                    if not alive(pid):
+                        watch(died())
+                        return
+            threading.Thread(target=follow, daemon=True).start()
+        out(f"{app['label']} is starting (log: {log}).")
+        if self.in_menu() and "Icon=applications-science" in self.menu_entry().read_text(encoding="utf-8"):
+            self.add_to_menu(lambda _: None, app["label"])  # added before it was installed: now with its icon
+
+    # ── the desktop's app menu (Linux: an XDG .desktop entry) ──────────────────
+
+    def menu_entry(self) -> Path:
+        """~/.local/share/applications/geodatalab-<instance>-<checkout>.desktop"""
+        import hashlib
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
+        return base / f"geodatalab-{self.inst.name}-{hashlib.sha1(str(ROOT).encode()).hexdigest()[:6]}.desktop"
+
+    def in_menu(self) -> bool:
+        return self.menu_entry().exists()
+
+    def _app_icon(self, app: dict) -> str:
+        """The app's own icon from its env (scalable first, then the biggest PNG), else a generic name."""
+        icons = self.prefix() / "share" / "icons"
+        found = sorted(icons.glob(f"**/*{app['package']}*.svg")) if icons.is_dir() else []
+        if not found and icons.is_dir():
+            pngs = list(icons.glob(f"**/*{app['package']}*.png"))
+            size = lambda p: int(m.group(1)) if (m := re.search(r"(\d+)x\d+", str(p))) else 0  # noqa: E731
+            found = sorted(pngs, key=size, reverse=True)
+        return str(found[0]) if found else "applications-science"
+
+    def add_to_menu(self, out, label: str | None = None) -> Path:
+        """Put the app into the desktop's app menu: clicking it runs `gdl -i <instance> app`
+        (installs the env the first time, then opens the app)."""
+        if not sys.platform.startswith("linux"):
+            raise GdlError("Adding to the app menu works on Linux for now.")
+        apps = instance_apps(self.inst)
+        app = next((a for a in apps if label in (None, a["label"])), None)
+        if not app:
+            raise GdlError(f"'{self.inst.name}' has no GUI app to put in the menu.")
+
+        def q(arg: str) -> str:  # Desktop Entry quoting
+            return arg if re.fullmatch(r"[\w@%+=:,./-]+", arg) else '"' + re.sub(r'(["`$\\])', r"\\\1", arg) + '"'
+        cmd = [self.exe(), "run", "--manifest-path", str(self.MANIFEST), "gdl", "-i", self.inst.name, "app", app["label"]]
+        if os.environ.get("GDL_CONFIG"):
+            cmd = ["env", f"GDL_CONFIG={os.environ['GDL_CONFIG']}", *cmd]
+        entry = self.menu_entry()
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text("\n".join([
+            "[Desktop Entry]", "Type=Application",
+            f"Name={app['label']} ({self.inst.name})",
+            f"Comment=geodatalab instance '{self.inst.name}' (pixi env)",
+            "Exec=" + " ".join(q(a).replace("%", "%%") for a in cmd),
+            f"Icon={self._app_icon(app)}", "Terminal=false", "StartupNotify=true",
+            "Categories=Science;Geography;",
+            f"X-Geodatalab-Checkout={ROOT}", f"X-Geodatalab-Instance={self.inst.name}", ""]), encoding="utf-8")
+        out(f"Added {app['label']} to the app menu ({entry}).")
+        return entry
+
+    def remove_from_menu(self, out) -> None:
+        entry = self.menu_entry()
+        if entry.exists():
+            entry.unlink()
+            out(f"Removed '{self.inst.name}' from the app menu.")
+
+    def app_versions(self) -> dict[str, str]:
+        """{label: installed version} of the instance's GUI apps (from conda-meta)."""
+        meta = self.prefix() / "conda-meta"
+        out: dict[str, str] = {}
+        for app in instance_apps(self.inst):
+            for f in sorted(meta.glob(f"{app['package']}-[0-9]*.json")):
+                m = re.match(rf"{re.escape(app['package'])}-([0-9][^-]*)-", f.name)
+                if m:
+                    out[app["label"]] = m.group(1)
+        return out
+
+    def app_updates(self) -> dict[str, str]:
+        """{label: newer version} pixi would move the apps to on Update (asks the channels)."""
+        if not self.owns_env():
+            return {}
+        manifest, _ = self.project()
+        try:
+            data = json.loads(capture([self.exe(), "update", "--dry-run", "--json", "--manifest-path", str(manifest)],
+                                      env=self.clean_env()) or "{}")
+        except json.JSONDecodeError:
+            return {}
+        newer: dict[str, str] = {}
+        apps = {a["package"]: a["label"] for a in instance_apps(self.inst)}
+        for plats in data.get("environment", {}).values():
+            for changes in plats.values():
+                for c in changes:
+                    url = (c.get("after") or {}).get("conda", "")
+                    if c.get("name") in apps and (m := re.search(rf"/{re.escape(c['name'])}-([0-9][^-]*)-", url)):
+                        newer[apps[c["name"]]] = m.group(1)
+        return newer
 
     def status(self):
         name = f"own ({self.inst.profile})" if self.owns_env() else self.inst.env_name
@@ -767,6 +1104,7 @@ class Pixi(Backend):
     def clean(self, out, images=False):
         if self.is_running():
             self.stop(out)
+        self._guard_apps()
         if self.owns_env():
             run(self.px("clean", manifest=self.project()[0]), out, env=self.clean_env())
             out(f"Removed the own env of '{self.inst.name}' (its recipe stays; Build reinstalls it).")

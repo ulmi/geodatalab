@@ -26,17 +26,214 @@ ROOT = Path(__file__).resolve().parent.parent
 STATE_ROOT = ROOT / ".gdl"
 GDL_PYTHON = "3.13"  # debian:trixie python3 — keep in sync with PYTHON in envs/pixi/gen_pixi.py
 
-PROFILES = {
-    "kitchen": "Python GIS + ML/spatial stats + JupyterLab + whitebox",
-    "lab": "kitchen + GRASS GIS + SAGA GIS",
-    "institute": "lab + R + Julia",
-    "r+julia": "JupyterLab + R + Julia only",
-}
+# Profiles = lists of bundles, defined in requirements/profiles.toml (name -> description, file order)
+_PROFILE_DATA = tomllib.loads((ROOT / "requirements" / "profiles.toml").read_text(encoding="utf-8"))
+PROFILES = {k: v.get("description", "") for k, v in _PROFILE_DATA.get("profile", {}).items()}
+
+
+def profile_has(profile: str, bundle: str) -> bool:
+    """Whether a profile includes a bundle (e.g. 'saga', 'julia')."""
+    return bundle in _PROFILE_DATA.get("profile", {}).get(profile, {}).get("bundles", [])
+
+
+def profile_field(profile: str, field_name: str) -> list[str]:
+    """One field (e.g. 'cran') of every bundle of a profile, in order, without repeats."""
+    out: list[str] = []
+    for b in _PROFILE_DATA.get("profile", {}).get(profile, {}).get("bundles", []):
+        out += [x for x in _PROFILE_DATA["bundle"].get(b, {}).get(field_name, []) if x not in out]
+    return out
+
+
+# Front ends (how you work with a workbench): "none" + profiles.toml [frontend.*]
+FRONTENDS = {**{k: v.get("label", k) for k, v in _PROFILE_DATA.get("frontend", {}).items()},
+             "none": "None (shell only)"}
+_OLD_MODES = {"lab": "jupyterlab", "server": "jupyterlab", "idle": "none"}  # `mode` before front ends
+
+
+def profile_frontends(profile: str) -> list[str]:
+    """Front ends a profile can run: those whose bundle it has, then "none"."""
+    return [k for k, v in _PROFILE_DATA.get("frontend", {}).items()
+            if profile_has(profile, v.get("bundle", ""))] + ["none"]
+
+
+def default_frontend(profile: str) -> str:
+    return profile_frontends(profile)[0]
+
+
+# An instance runs its profile's bundles, unless the Packages panel gave it its
+# own env project: then [tool.geodatalab] in .gdl/<instance>/env/pixi.toml has
+# the bundles + extra packages picked (only while the profile is still the one
+# the env was made from: a profile change returns to the shared env).
+def own_choice(inst) -> dict | None:
+    """{"bundles": [...], "extras": [...]} picked for `inst`, or None (profile's bundles)."""
+    if getattr(inst, "backend", "") != "pixi":
+        return None
+    d = inst.state_dir / "env"
+    try:
+        if (d / "profile").read_text().strip() != inst.profile:
+            return None
+        tool = tomllib.loads((d / "pixi.toml").read_text(encoding="utf-8")).get("tool", {}).get("geodatalab")
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    return {"bundles": list(tool.get("bundles", [])), "extras": list(tool.get("extras", []))} if tool else None
+
+
+def instance_bundles(inst) -> list[str]:
+    choice = own_choice(inst)
+    return choice["bundles"] if choice else list(profile_info(inst.profile).get("bundles", []))
+
+
+def instance_has(inst, bundle: str) -> bool:
+    return bundle in instance_bundles(inst)
+
+
+def instance_field(inst, field_name: str) -> list[str]:
+    """One field (e.g. 'cran') of every bundle the instance has, in order, without repeats."""
+    out: list[str] = []
+    for b in instance_bundles(inst):
+        out += [x for x in bundle_info(b).get(field_name, []) if x not in out]
+    return out
+
+
+def own_env_profile(profile: str) -> bool:
+    """Not in the shared pixi.toml (GUI apps): every instance gets its own env at Build."""
+    return bool(_PROFILE_DATA.get("profile", {}).get(profile, {}).get("own_env"))
+
+
+SHARED_PROFILES = [p for p in PROFILES if not own_env_profile(p)]
+
+
+def instance_apps(inst) -> list[dict]:
+    """GUI apps the instance has ({label, command, package}); pixi workbenches only."""
+    if getattr(inst, "backend", "") != "pixi" or getattr(inst, "kind", "") == "service":
+        return []
+    apps: list[dict] = []
+    for b in instance_bundles(inst):
+        app = bundle_info(b).get("app")
+        if app and app["label"] not in [a["label"] for a in apps]:
+            apps.append(dict(app))
+    return apps
+
+
+def instance_frontends(inst) -> list[str]:
+    return [k for k, v in _PROFILE_DATA.get("frontend", {}).items()
+            if instance_has(inst, v.get("bundle", ""))] + ["none"]
+
+
+def profile_info(profile: str) -> dict:
+    """The profile's table from profiles.toml (description, group, bundles)."""
+    return _PROFILE_DATA.get("profile", {}).get(profile, {})
+
+
+def bundle_info(bundle: str) -> dict:
+    return _PROFILE_DATA.get("bundle", {}).get(bundle, {})
+
+
+def host_platform() -> str:
+    """This machine as a pixi platform name (linux-64, osx-arm64, win-64, ...)."""
+    import platform
+    import sys
+    m = platform.machine().lower()
+    return {("linux", "x86_64"): "linux-64", ("linux", "aarch64"): "linux-aarch64",
+            ("darwin", "arm64"): "osx-arm64", ("darwin", "x86_64"): "osx-64",
+            ("win32", "amd64"): "win-64"}.get((sys.platform, m), f"{sys.platform}-{m}")
+
+
+def pixi_platforms(profile: str, manifest: Path | None = None, env: str | None = None) -> list[str]:
+    """Platforms pixi offers this profile on (the feature's, else the workspace's)."""
+    path = manifest or ROOT / "pixi.toml"
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    feat = env or re.sub(r"[^a-z0-9-]", "-", profile.lower())
+    return data.get("feature", {}).get(feat, {}).get("platforms") or data.get("workspace", {}).get("platforms", [])
+
+
+def container_missing(profile: str) -> list[str]:
+    """Why the image can't have some of this profile's bundles yet (empty = it can)."""
+    bundles = _PROFILE_DATA.get("profile", {}).get(profile, {}).get("bundles", [])
+    why = [m for b in bundles if (m := _PROFILE_DATA["bundle"].get(b, {}).get("container_missing"))]
+    if own_env_profile(profile) and not why:
+        why = ["GUI app: pixi env only."]
+    return list(dict.fromkeys(why))
+
+
+# pixi.lock records every package's download size; an installed env takes about this many
+# times that on disk (measured 2026-11-29 over all 12 envs on linux-64: 4.0-4.6x).
+INSTALLED_PER_DOWNLOAD = 4.2
+_LOCK_SIZES: dict = {}   # (path, mtime) -> {(env, platform): download bytes}
+
+
+def _lock_sizes(lock: Path) -> dict[tuple[str, str], int]:
+    """Download size per (environment, platform), read from pixi.lock at text level."""
+    try:
+        key = (str(lock), lock.stat().st_mtime)
+    except OSError:
+        return {}
+    if key not in _LOCK_SIZES:
+        envs_part, _, pkgs_part = lock.read_text(encoding="utf-8").partition("\npackages:\n")
+        size, url = {}, None
+        for line in pkgs_part.splitlines():
+            if m := re.match(r"- (?:conda|pypi): (\S+)", line):
+                url = m.group(1)
+            elif url and (m := re.match(r"  size: (\d+)$", line)):
+                size[url] = int(m.group(1))
+        totals: dict[tuple[str, str], int] = {}
+        env = plat = None
+        for line in envs_part.splitlines():
+            if m := re.match(r"  (\S+):$", line):
+                env = m.group(1)
+            elif m := re.match(r"      (\S+):$", line):
+                plat = m.group(1)
+            elif env and plat and (m := re.match(r"      - (?:conda|pypi): (\S+)", line)):
+                totals[(env, plat)] = totals.get((env, plat), 0) + size.get(m.group(1), 0)
+        _LOCK_SIZES.clear()
+        _LOCK_SIZES[key] = totals
+    return _LOCK_SIZES[key]
+
+
+def lock_package_count(lock: Path, env: str, platform: str) -> int:
+    """How many conda packages `env` has for `platform` in a pixi.lock (0 = unknown)."""
+    try:
+        envs_part = lock.read_text(encoding="utf-8").partition("\npackages:\n")[0]
+    except OSError:
+        return 0
+    n, cur_env, cur_plat = 0, None, None
+    for line in envs_part.splitlines():
+        if m := re.match(r"  (\S+):$", line):
+            cur_env = m.group(1)
+        elif m := re.match(r"      (\S+):$", line):
+            cur_plat = m.group(1)
+        elif cur_env == env and cur_plat == platform and line.startswith("      - conda: "):
+            n += 1
+    return n
+
+
+def env_size_estimate(profile: str, platform: str | None = None) -> int:
+    """Estimated disk size (bytes) of the profile's pixi env on a platform (default: this
+    machine, else linux-64); 0 = unknown. Also the best guess for an image not built yet."""
+    sizes = _lock_sizes(ROOT / "pixi.lock")
+    env = re.sub(r"[^a-z0-9-]", "-", profile.lower())
+    for plat in (platform,) if platform else (host_platform(), "linux-64"):
+        if n := sizes.get((env, plat)):
+            return int(n * INSTALLED_PER_DOWNLOAD)
+    return 0
+
+
+# R packages from CRAN (+ r-universe for lasR); installs only the missing ones, fails if any is still missing.
+# argv: the package names. Shared with the image (Dockerfile runs the same file).
+R_INSTALL = (ROOT / "requirements" / "install_cran.R").read_text(encoding="utf-8")
+
+# DuckDB extensions (profiles.toml `duckdb`: what follows INSTALL, e.g. "pdal FROM community"),
+# installed once at build into the user's ~/.duckdb so they load offline. argv: the entries.
+DUCKDB_INSTALL = ("import sys, duckdb\n"
+                  "for e in sys.argv[1:]:\n"
+                  "    duckdb.sql(f'INSTALL {e}'); print('DuckDB extension installed:', e)\n")
 BACKENDS = {
     "container": "Podman / Docker image (full stack incl. SAGA)",
     "pixi": "pixi env on the host, no container (no SAGA yet)",
 }
-MODES = {"lab": "Start JupyterLab", "idle": "No Jupyter (Dev Containers / shell only)"}
 LIMIT_KEYS = ("memory", "memory_reserve", "cpus")
 INSTANCE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 DATA_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -68,7 +265,7 @@ class Instance:
     env: dict[str, str] = field(default_factory=dict)   # extra container environment
     backend: str = "container"
     profile: str = "lab"
-    mode: str = "lab"
+    frontend: str = "jupyterlab"   # jupyterlab | marimo | none (FRONTENDS)
     port: int = 8888
     workspace: str = ""
     open: str = ""
@@ -76,11 +273,17 @@ class Instance:
     memory: str = ""
     memory_reserve: str = ""
     cpus: str = ""
+    app_profile: str = ""          # GUI apps: "" = your normal QGIS/GRASS settings, "own" = per instance
     data: list[DataDir] = field(default_factory=list)
 
     @property
     def is_service(self) -> bool:
         return self.kind == "service"
+
+    @property
+    def needs_port(self) -> bool:
+        """Only a service or a front end (JupyterLab, marimo) listens; a GUI app or a shell doesn't."""
+        return self.is_service or self.frontend != "none"
 
     @property
     def container_name(self) -> str:
@@ -144,6 +347,8 @@ class Settings:
         for k, v in merged.items():
             if k == "data":
                 inst.data = [DataDir(d["name"], d["path"], bool(d.get("ro", False))) for d in v]
+            elif k == "mode" and "frontend" not in merged:  # settings from before front ends
+                inst.frontend = _OLD_MODES.get(v, "jupyterlab")
             elif k in KEYS:
                 setattr(inst, k, int(v) if k == "port" else v)
         return inst
@@ -163,6 +368,12 @@ class Settings:
             if k not in KEYS:
                 raise KeyError(k)
             setattr(inst, k, v)
+        if not inst.is_service and inst.frontend not in instance_frontends(inst):
+            inst.frontend = instance_frontends(inst)[0]  # e.g. switched to minimal: no JupyterLab there
+        if not inst.needs_port:
+            inst.port = 0                                # nothing listens: no port kept
+        elif not inst.port:
+            inst.port = self.free_port(exclude=inst.name)  # got a front end: now it needs one
         self._store(inst)
         self.save()
         return inst
@@ -175,7 +386,7 @@ class Settings:
         base = self._resolve("default")
         self.instances[inst.name] = {
             k: v for k, v in values.items()
-            if k == "port" or v != _plain(getattr(base, k))
+            if (k == "port" and v) or (k != "port" and v != _plain(getattr(base, k)))
         }
 
     def new_instance(self, name: str, template: str = "", variant: str = "") -> Instance:
@@ -222,7 +433,8 @@ class Settings:
         self.save()
 
     def free_port(self, exclude: str = "", start: int = 8888) -> int:
-        used = {self.get(n).port for n in (self.names() if self.exists else []) if n != exclude}
+        used = {i.port for n in (self.names() if self.exists else []) if n != exclude
+                and (i := self.get(n)).needs_port}
         p = start
         while p in used or port_open(p):
             p += 1
@@ -321,7 +533,7 @@ def noexec(path: Path) -> bool:
 
 _LEGACY = {
     "BACKEND": "backend", "WORKSPACE": "workspace", "PROFILE": "profile",
-    "GDL_MODE": "mode", "GDL_PORT": "port", "IMAGE_TAG": "image_tag",
+    "GDL_MODE": "frontend", "GDL_PORT": "port", "IMAGE_TAG": "image_tag",
     "GDL_OPEN": "open", "GDL_MEMORY": "memory", "GDL_MEMORY_RESERVE": "memory_reserve",
     "GDL_CPUS": "cpus",
 }
@@ -350,8 +562,8 @@ def parse_legacy(text: str) -> dict:
             k = _LEGACY[key]
             if k == "port":
                 value = int(value or 8888)
-            elif k == "mode" and value == "server":
-                value = "lab"  # JupyterLab 4: server IS lab
+            elif k == "frontend":
+                value = _OLD_MODES.get(value, "jupyterlab")
             elif k == "backend" and value == "mamba":
                 value = "pixi"
             if value != "":
@@ -360,8 +572,14 @@ def parse_legacy(text: str) -> dict:
 
 
 def migrate_legacy(root: Path = ROOT, target: Path | None = None) -> bool:
-    """Convert .geodatalab + .geodatalab.d/* once; keep the originals as .bak."""
-    target = target or settings_path()
+    """Convert .geodatalab + .geodatalab.d/* once; keep the originals as .bak.
+
+    Only into the checkout's own geodatalab.toml: with GDL_CONFIG pointing elsewhere the
+    legacy files belong to this checkout, not to that file, so they are left alone."""
+    if target is None:
+        if os.environ.get("GDL_CONFIG"):
+            return False
+        target = root / "geodatalab.toml"
     legacy, legacy_dir = root / ".geodatalab", root / ".geodatalab.d"
     if target.exists() or not (legacy.is_file() or legacy_dir.is_dir()):
         return False

@@ -1,0 +1,33 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# remote-sensing: Satellite imagery: STAC catalogues, spectral indices, Earth Engine, ML
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+scikit-learn
+scikit-image
+xarray-spatial
+netCDF4
+h5py
+pystac-client
+odc-stac
+spyndex
+earthengine-api
+geemap

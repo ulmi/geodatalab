@@ -1,0 +1,24 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# cartography: Maps to show: leafmap, lonboard, basemaps, classification
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+leafmap
+lonboard
+contextily
+mapclassify
+ipywidgets>=8

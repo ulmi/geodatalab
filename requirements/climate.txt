@@ -1,0 +1,26 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# climate: Climate and weather: netCDF/GRIB/zarr, cf-xarray, MetPy, Cartopy
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+netCDF4
+h5py
+zarr
+cfgrib
+cf-xarray
+metpy
+cartopy

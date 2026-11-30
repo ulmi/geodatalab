@@ -2,6 +2,33 @@
 
 All notable changes to geodatalab. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates are when the change was made.
 
+## Unreleased
+
+### Added
+- **New wizard** (60 % of the terminal, at least its old size): "What do you want?" first — forestry, remote sensing, data, climate, networks, cartography, teaching, minimal, the classic profiles, services and recipes in one list, with a panel showing what each contains and where it can run. Then how it runs (pixi or container, front end, workspace) and a suggested name; *Build it now* starts the build at once.
+- Scripting commands without `-i` use the only instance when there is no `default`.
+- **Front ends:** each workbench picks how you work with it: **JupyterLab**, **marimo** (reactive notebooks saved as `.py`) or **none** (shell only). Replaces `mode`; old settings are converted (`lab` → JupyterLab, `idle` → none). marimo comes with every profile that has JupyterLab.
+- **minimal** profile: just Python + pip, no front end.
+- **forestry** profile: lidar (laspy, LAZ, PDAL), forest structure (pyforestscan, detectree), terrain and hydrology (pysheds, xarray-spatial, pytopocomplexity, dsm2dtm), satellite imagery (pystac-client, odc-stac, spyndex), whitebox, and R with lidR, lasR, terra, RStoolbox, ForestTools, rGEDI and rgeomorphon (with an R kernel in Jupyter). pixi on Linux for now; the container image follows.
+- Six more profiles: **remote-sensing** (STAC, spectral indices, Earth Engine), **data** (DuckDB, polars, pyarrow, dask-geopandas, terminal tools visidata and viewinline), **climate** (netCDF, GRIB, zarr, cf-xarray, MetPy, Cartopy), **urban** (OpenStreetMap, osmnx, networkx, pandana, PySAL), **cartography** (leafmap, lonboard, basemaps) and **teaching** (light: JupyterLab + Python GIS + maps). On pixi for every platform; container images not built yet.
+- **Packages** (Settings, pixi workbenches): tick or untick the bundles of a workbench and add any conda-forge or PyPI package. Apply gives the instance its own environment (locked for this machine, current versions kept, a failed solve changes nothing) and rebuilds it; *Back to the profile* returns to the shared one. The front end choice follows the bundles. CLI: `gdl packages [--bundles=+a,-b] [--extras=SPECS] [--reset] [--no-build]`.
+- **GUI apps (pixi env only):** QGIS (latest), QGIS LTR (the 3.44 line from main conda-forge: the `qgis_ltr` label is too slow to download) and GRASS GIS with its GUI, as a new wizard section and as bundles you can tick into any pixi workbench (Packages). Each gets its own environment (never in the shared `pixi.lock`). Start (or **a** / *Open app*) opens the app next to any front end, with the workspace, data folders and `GDL_SERVICE_*`; Overview shows the installed version, *Check for updates* asks the channels, Update (**u**) installs the newest release of its line; switch LTR ↔ latest by changing the profile. Settings → *App settings*: your normal QGIS/GRASS settings and plugins (default) or own ones per instance. A GUI app instance has nothing to start: *Open* installs it the first time and opens it; Overview hides Start/Stop/URL and shows open/closed. **Add to / Remove from app menu** (Linux): an XDG `.desktop` entry with the app's icon that runs `gdl -i <name> app`; CLI `gdl app [LABEL]`, `gdl menu [--remove]`. QGIS LTR (Qt 5) runs through XWayland (`linux_env`). GUI apps on Linux get the system's `libdrm` preloaded, `OCL_ICD_VENDORS` and `RUSTICL_ENABLE` (from the GPU's kernel driver): the env's old libdrm kept Mesa from loading, so GLX failed and OpenCL found no device. QGIS + GRASS in one env only solve with LTR (QGIS drops to 3.40).
+- **Build progress:** a bar at the top of GDL Activity while building: pixi envs count installed packages against the lock (`312/740 packages`), container builds follow `STEP n/m`, solving shows a moving bar. The CLI prints a line every 10 %.
+- Bundles can list R packages from CRAN (`cran`), installed after the pixi build when conda-forge doesn't have them.
+
+### Changed
+- Profiles are now built from **bundles** in one file, `requirements/profiles.toml` (pip, conda-forge and system packages plus smoke checks per bundle). `pixi.toml` and the per-profile pip lists are generated from it; the Dockerfile, smoke test and manager ask bundles instead of profile names. Same four profiles, identical environments (existing locks stay valid).
+- Only instances that listen have a port: services and workbenches with a front end. GUI apps and shell-only workbenches have none (not shown, not reserved, not stored); picking JupyterLab or marimo later assigns a free one.
+- Settings greys out the image tag and container limits for pixi workbenches (they only apply to containers).
+- Container workbenches publish Jupyter on `127.0.0.1` only, like pixi workbenches and services. Set `GDL_BIND=0.0.0.0` to reach one from the network (token-protected); remote use over `ssh -L` works unchanged.
+
+### Fixed
+- The *Open* button for GUI apps did nothing (its handler was shadowed by another method of the same name; a test now catches any method defined twice). Open now answers at once, stays on Overview and returns in about a second; a crash in the app's first ~20 s is reported as a notification.
+- Start (or Open app) right after *Build it now* ran against a half-installed pixi env and hung (seen with QGIS LTR). The TUI now runs one operation at a time, and a pixi build leaves a `building` marker that Start/Open app refuse on (CLI too).
+- Start/Open app/Shell on a half-installed pixi env quietly installed the rest (`pixi run --frozen`); the manager now runs with `--as-is` and never installs behind your back.
+- Build of an own env whose bundles changed in profiles.toml kept the old manifest; it now solves again (versions kept where they fit).
+- A recipe exported from the shared env of a profile with platform-only packages (`data`: chafa, duckdb-cli) left them out of its manifest.
+
 ## v0.3 "After Hours"
 
 ### Added

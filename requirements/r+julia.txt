@@ -1,7 +1,8 @@
-# r+julia — lightweight: JupyterLab + R + Julia only, no heavy GIS Python stack
-# R and Julia installed via system packages in this profile
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# r+julia: JupyterLab + R + Julia only
 jupyterlab
 ipykernel
+marimo
 pandas
 numpy
 matplotlib

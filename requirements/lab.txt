@@ -1,5 +1,34 @@
-# lab — kitchen + scientific data formats
-# GRASS GIS and SAGA GIS installed via apt in this profile
--r kitchen.txt
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# lab: kitchen + GRASS GIS + SAGA GIS
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+scikit-learn
+scikit-image
+xarray-spatial
+libpysal
+esda
+mgwr
+momepy
+whitebox
+whitebox-workflows
 netCDF4
 h5py

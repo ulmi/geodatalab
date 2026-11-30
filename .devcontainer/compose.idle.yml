@@ -2,4 +2,4 @@
 services:
   gis:
     environment:
-      - GDL_MODE=idle
+      - GDL_FRONTEND=none

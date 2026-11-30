@@ -1,0 +1,2 @@
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# minimal: Just Python + pip, no front end: add what you need, use the shell

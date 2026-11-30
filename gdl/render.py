@@ -122,7 +122,7 @@ def compose_fragment(inst: Instance, services: dict[str, str] | None = None) -> 
     paths (C:\\...) work. No :Z relabel: compose.yml sets label=disable."""
     if inst.is_service:
         return service_fragment(inst)
-    env = {"GDL_MODE": inst.mode, **gdl_env(inst, CONTAINER_ROOT, services)}
+    env = {"GDL_FRONTEND": inst.frontend, **gdl_env(inst, CONTAINER_ROOT, services)}
     for k in ("GDL_ROOT", "GDL_WORKSPACE", "GDL_DATA"):  # fixed, set in compose.yml
         del env[k]
     mounts = [("bind", inst.workspace, f"{CONTAINER_ROOT}/workspace", False)] if inst.workspace else []

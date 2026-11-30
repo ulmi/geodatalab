@@ -1,4 +1,35 @@
-# institute — lab + R/Julia interop
-# R and Julia installed via system packages in this profile
--r lab.txt
+# GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
+# institute: lab + R + Julia
+geopandas
+rasterio
+rioxarray
+xarray
+rasterstats
+dask
+scipy
+jupyterlab
+ipykernel
+marimo
+jupytergis
+folium
+ipyleaflet
+matplotlib
+matplotlib-scalebar
+seaborn
+bokeh
+SQLAlchemy
+duckdb
+psycopg2-binary
+GeoAlchemy2
+scikit-learn
+scikit-image
+xarray-spatial
+libpysal
+esda
+mgwr
+momepy
+whitebox
+whitebox-workflows
+netCDF4
+h5py
 rpy2

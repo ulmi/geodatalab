@@ -2,11 +2,9 @@
 # geodatalab - GIS Data Laboratory
 # Multi-stage build: compile in builder, runtime-only in final
 #
-# Profiles (ARG PROFILE):
-#   kitchen   - Python GIS stack + JupyterLab + whitebox
-#   lab       - kitchen + netCDF4/h5py + GRASS GIS + SAGA GIS  [default]
-#   institute - lab + R + Julia
-#   r+julia   - JupyterLab + R + Julia only (no heavy GIS Python stack)
+# Profiles (ARG PROFILE) are defined in requirements/profiles.toml and
+# generated into requirements/<profile>.txt (pip) and <profile>.system
+# (grass, saga, r, julia — the parts built below). Default: lab
 # ============================================================
 
 # --- Stage 1: Builder ---
@@ -70,7 +68,8 @@ RUN python3 -m venv /venv && \
     else \
         echo "WARNING: no lock for ${PROFILE} — resolving latest versions" && \
         CMAKE_PREFIX_PATH=/opt/pdal /venv/bin/pip install --no-cache-dir \
-            -r "/tmp/requirements/${PROFILE}.txt" -r /tmp/requirements/build.txt; \
+            -r "/tmp/requirements/${PROFILE}.txt" -r /tmp/requirements/build.txt \
+            -c /tmp/requirements/image-constraints.txt; \
     fi
 
 # Build pylasr (lasR Python bindings) from source.
@@ -87,16 +86,25 @@ RUN git init -q /tmp/lasR \
        /venv/bin/pip install --no-cache-dir /tmp/lasR/python \
     && rm -rf /tmp/lasR
 
+# DuckDB CLI (system part "duckdb"): the release binary at the venv's duckdb
+# version, so the CLI and Python share one extension folder (~/.duckdb).
+RUN mkdir -p /opt/duckdb/bin && \
+    if grep -qx duckdb "/tmp/requirements/${PROFILE}.system"; then \
+        v=$(/venv/bin/python -c 'import duckdb; print(duckdb.__version__)') \
+        && arch=$(dpkg --print-architecture) \
+        && curl -fsSL "https://github.com/duckdb/duckdb/releases/download/v${v}/duckdb-cli-linux-${arch}.tar.gz" \
+            | tar xz -C /opt/duckdb/bin \
+        && /opt/duckdb/bin/duckdb --version; \
+    fi
+
 # Install latest stable Julia via official installer (juliaup).
 # Staged under /opt/juliaup + /opt/julia-depot for the final stage.
 RUN mkdir -p /opt/juliaup /opt/julia-depot && \
-    case "$PROFILE" in \
-        institute|r+julia) \
-            curl -fsSL https://install.julialang.org | sh -s -- --yes \
-            && cp -a /root/.juliaup/. /opt/juliaup/ \
-            && cp -a /root/.julia/juliaup/. /opt/julia-depot/ \
-            ;; \
-    esac
+    if grep -qx julia "/tmp/requirements/${PROFILE}.system"; then \
+        curl -fsSL https://install.julialang.org | sh -s -- --yes \
+        && cp -a /root/.juliaup/. /opt/juliaup/ \
+        && cp -a /root/.julia/juliaup/. /opt/julia-depot/; \
+    fi
 
 # --- Stage 2: Runtime ---
 FROM debian:trixie-slim
@@ -109,14 +117,14 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TZ=Etc/UTC \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
-    PATH=/opt/pdal/bin:/venv/bin:/usr/local/bin:$PATH \
+    PATH=/opt/pdal/bin:/opt/duckdb/bin:/venv/bin:/usr/local/bin:$PATH \
     LD_LIBRARY_PATH=/opt/pdal/lib \
     VIRTUAL_ENV=/venv \
     SAGA_TLB=/usr/lib/saga \
     GDL_ROOT=/gdl \
     GDL_WORKSPACE=/gdl/workspace \
     GDL_DATA=/gdl/data \
-    GDL_MODE=lab
+    GDL_FRONTEND=jupyterlab
 
 # Re-declare ARG so it's available in this stage
 ARG PROFILE=lab
@@ -142,27 +150,47 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libtbb12 \
     && rm -rf /var/lib/apt/lists/*
 
-# GRASS GIS + SAGA GIS — lab and institute profiles only
-RUN case "$PROFILE" in \
-        lab|institute) \
-            apt-get update && apt-get install -y --no-install-recommends \
-                grass saga python3-saga \
-            && rm -rf /var/lib/apt/lists/* \
-            ;; \
-    esac
+# System parts of the profile (requirements/<profile>.system: grass, saga, r, julia,
+# duckdb, apt:<pkg>), R packages from CRAN (<profile>.cran), DuckDB extensions (<profile>.duckdb)
+COPY requirements/*.system requirements/*.cran requirements/*.duckdb /opt/geodatalab/system/
+COPY requirements/install_cran.R /opt/geodatalab/
+ENV GDL_SYSTEM=/opt/geodatalab/system/${PROFILE}.system
 
-# R + IRkernel package — institute and r+julia profiles
-RUN case "$PROFILE" in \
-        institute|r+julia) \
-            apt-get update && apt-get install -y --no-install-recommends \
-                r-base r-base-dev \
-            && rm -rf /var/lib/apt/lists/* \
-            && Rscript -e "install.packages('IRkernel', repos='https://cloud.r-project.org', quiet=TRUE)" \
-            ;; \
-    esac
+# Plain Debian packages a bundle asks for (apt:<package>)
+RUN pkgs=$(sed -n 's/^apt://p' "$GDL_SYSTEM"); \
+    if [ -n "$pkgs" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends $pkgs \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# GRASS GIS / SAGA GIS
+RUN pkgs=""; \
+    grep -qx grass "$GDL_SYSTEM" && pkgs="$pkgs grass"; \
+    grep -qx saga "$GDL_SYSTEM" && pkgs="$pkgs saga python3-saga"; \
+    if [ -n "$pkgs" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends $pkgs \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
+# R + IRkernel package
+RUN if grep -qx r "$GDL_SYSTEM"; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            r-base r-base-dev \
+        && rm -rf /var/lib/apt/lists/* \
+        && Rscript -e "install.packages('IRkernel', repos='https://cloud.r-project.org', quiet=TRUE)"; \
+    fi
+
+# R packages not in Debian (requirements/<profile>.cran, e.g. lidR, lasR): compiled
+# from CRAN + r-universe; Debian's r-cran-* (apt: entries) cover the heavy dependencies.
+# Same script as the pixi backend; fails the build if one is still missing.
+RUN cran="/opt/geodatalab/system/${PROFILE}.cran"; \
+    if [ -s "$cran" ]; then \
+        Rscript /opt/geodatalab/install_cran.R $(cat "$cran"); \
+    fi
 
 COPY --from=builder /venv /venv
 COPY --from=builder /opt/pdal /opt/pdal
+COPY --from=builder /opt/duckdb /opt/duckdb
 COPY --from=builder /opt/juliaup /root/.juliaup
 COPY --from=builder /opt/julia-depot /root/.julia/juliaup
 
@@ -176,27 +204,36 @@ ENV PATH="/root/.juliaup/bin:${PATH}"
 #   /opt/gis-python/PySAGA  -> SAGA Python API (symlink)
 #   GRASS's own python dir  -> from `grass --config python_path`
 # The build fails here if either API is not importable.
-RUN case "$PROFILE" in \
-        lab|institute) \
-            set -e; \
-            SITE=$(/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'); \
-            mkdir -p /opt/gis-python; \
-            ln -s "$(dirname "$(dpkg -L python3-saga | grep '/PySAGA/__init__.py$')")" /opt/gis-python/PySAGA; \
-            { echo /opt/gis-python; grass --config python_path; } > "$SITE/gis-bridge.pth"; \
-            cat "$SITE/gis-bridge.pth"; \
-            cd /tmp; \
-            /venv/bin/python -c "from PySAGA import saga_api as s; print(s.SAGA_API_Get_Version()); s.SG_Initialize_Environment(True, True); n = s.SG_Get_Tool_Library_Manager().Get_Count(); print('SAGA tool libraries:', n); assert n > 0"; \
-            /venv/bin/python -c "import grass.script as gs; print('grass.script OK:', gs.__file__)" \
-            ;; \
-    esac \
-    && /venv/bin/python -m pip check
+RUN set -e; \
+    has() { grep -qx "$1" "$GDL_SYSTEM"; }; \
+    SITE=$(/venv/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])'); \
+    if has saga; then \
+        mkdir -p /opt/gis-python; \
+        ln -s "$(dirname "$(dpkg -L python3-saga | grep '/PySAGA/__init__.py$')")" /opt/gis-python/PySAGA; \
+        echo /opt/gis-python >> "$SITE/gis-bridge.pth"; \
+    fi; \
+    if has grass; then grass --config python_path >> "$SITE/gis-bridge.pth"; fi; \
+    if [ -f "$SITE/gis-bridge.pth" ]; then cat "$SITE/gis-bridge.pth"; fi; \
+    cd /tmp; \
+    if has saga; then \
+        /venv/bin/python -c "from PySAGA import saga_api as s; print(s.SAGA_API_Get_Version()); s.SG_Initialize_Environment(True, True); n = s.SG_Get_Tool_Library_Manager().Get_Count(); print('SAGA tool libraries:', n); assert n > 0"; \
+    fi; \
+    if has grass; then \
+        /venv/bin/python -c "import grass.script as gs; print('grass.script OK:', gs.__file__)"; \
+    fi; \
+    /venv/bin/python -m pip check
+
+# DuckDB extensions (requirements/<profile>.duckdb: what follows INSTALL), installed
+# now into /root/.duckdb so they load without a network. The CLI shares them.
+RUN ext="/opt/geodatalab/system/${PROFILE}.duckdb"; \
+    if [ -s "$ext" ]; then \
+        /venv/bin/python -c "import sys, duckdb; [(duckdb.sql(f'INSTALL {e}'), print('DuckDB extension:', e)) for e in open(sys.argv[1]).read().split(chr(10)) if e]" "$ext"; \
+    fi
 
 # Kernel specs — needs Jupyter (from venv) and Julia to be present
-RUN case "$PROFILE" in \
-        institute|r+julia) \
-            PATH=/venv/bin:$PATH Rscript -e "IRkernel::installspec(user=FALSE)" \
-            ;; \
-    esac
+RUN if grep -qx r "$GDL_SYSTEM"; then \
+        PATH=/venv/bin:$PATH Rscript -e "IRkernel::installspec(user=FALSE)"; \
+    fi
 
 RUN if [ -f /root/.juliaup/bin/julia ]; then \
         PATH=/venv/bin:$PATH julia -e \
@@ -204,7 +241,7 @@ RUN if [ -f /root/.juliaup/bin/julia ]; then \
     fi
 
 COPY entrypoint.sh /entrypoint.sh
-COPY tests/smoke.py /opt/geodatalab/smoke.py
+COPY tests/smoke.py requirements/profiles.toml /opt/geodatalab/
 RUN chmod +x /entrypoint.sh
 
 # Uniform workbench layout (same on every backend):
@@ -220,6 +257,6 @@ WORKDIR /gdl/workspace
 EXPOSE 8888
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=15s \
-    CMD [ "${GDL_MODE:-lab}" = "idle" ] || python3 -c "import socket; socket.create_connection(('localhost', 8888), 2).close()"
+    CMD [ "${GDL_FRONTEND:-jupyterlab}" = "none" ] || python3 -c "import socket; socket.create_connection(('localhost', 8888), 2).close()"
 
 CMD ["/entrypoint.sh"]
