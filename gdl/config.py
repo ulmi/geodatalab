@@ -116,8 +116,23 @@ def instance_apps(inst) -> list[dict]:
 
 
 def instance_frontends(inst) -> list[str]:
-    return [k for k, v in _PROFILE_DATA.get("frontend", {}).items()
-            if instance_has(inst, v.get("bundle", ""))] + ["none"]
+    fronts = _PROFILE_DATA.get("frontend", {})
+    if getattr(inst, "backend", "") == "pixi" and getattr(inst, "profile", "") not in PROFILES:
+        have = manifest_packages(inst)  # a recipe of a profile this checkout lacks: ask its env
+        return [k for k, v in fronts.items() if (bundle_info(v.get("bundle", "")).get("pip") or [""])[0] in have] + ["none"]
+    return [k for k, v in fronts.items() if instance_has(inst, v.get("bundle", ""))] + ["none"]
+
+
+def manifest_packages(inst) -> set[str]:
+    """Package names an instance's own pixi manifest asks for (any platform), lowercase."""
+    try:
+        m = tomllib.loads((inst.state_dir / "env" / "pixi.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return set()
+    names = set(m.get("dependencies", {})) | set(m.get("pypi-dependencies", {}))
+    for t in m.get("target", {}).values():
+        names |= set(t.get("dependencies", {}))
+    return {n.lower() for n in names}
 
 
 def profile_info(profile: str) -> dict:
@@ -237,7 +252,7 @@ BACKENDS = {
 LIMIT_KEYS = ("memory", "memory_reserve", "cpus")
 INSTANCE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 DATA_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-GDL_KEYS = {"runtime": "", "theme": "gruvbox"}  # [gdl] in geodatalab.toml; "" runtime = auto
+GDL_KEYS = {"runtime": "", "theme": "gruvbox", "notify": "on", "sort": "name"}  # [gdl] in geodatalab.toml; "" runtime = auto
 RUNTIMES = {"": "auto — podman if installed, else docker", "podman": "Podman", "docker": "Docker"}
 PIXI_CONFIG = Path(".pixi") / "config.toml"     # relative to a pixi project folder
 
@@ -274,6 +289,7 @@ class Instance:
     memory_reserve: str = ""
     cpus: str = ""
     app_profile: str = ""          # GUI apps: "" = your normal QGIS/GRASS settings, "own" = per instance
+    storage: str = ""              # service: a folder of yours for its data ("" = a named volume)
     data: list[DataDir] = field(default_factory=list)
 
     @property
@@ -389,8 +405,11 @@ class Settings:
             if (k == "port" and v) or (k != "port" and v != _plain(getattr(base, k)))
         }
 
-    def new_instance(self, name: str, template: str = "", variant: str = "") -> Instance:
-        """A new workbench, or a service made from `template` (image `variant`)."""
+    def new_instance(self, name: str, template: str = "", variant: str = "", version: str = "",
+                     storage: str = "") -> Instance:
+        """A new workbench, or a service made from `template` (image `variant`, `version`;
+        data in the folder `storage`, else a named volume). A folder that already holds this
+        template's data (its marker) brings its credentials along."""
         if not INSTANCE_RE.match(name):
             raise GdlError("Instance names: lowercase letters, digits and '-'.")
         if self.exists and name in self.names():  # before the file exists, nothing is taken
@@ -403,9 +422,16 @@ class Settings:
             if variant and variant not in t.images:
                 raise GdlError(f"Template '{template}' has no image variant '{variant}'.")
             inst.kind, inst.template, inst.backend = "service", template, "container"
-            inst.image = t.images[variant or next(iter(t.images))]
+            inst.image = t.image_for(variant, version)
             inst.shm_size = t.shm_size
             inst.env = {**t.env, **{k: secrets.token_urlsafe(18) for k in t.secrets}}
+            if storage.strip():
+                from .templates import folder_state, read_marker
+                kind, msg = folder_state(storage, template, inst.image)
+                if kind in ("mismatch", "foreign"):
+                    raise GdlError(msg)
+                inst.storage = str(Path(storage).expanduser().resolve())
+                inst.env.update((read_marker(storage) or {}).get("env", {}))  # the database's own credentials
             inst.port = self.free_port(exclude=name, start=t.port)
         else:  # a workbench, even if the default instance is a service
             inst.kind, inst.template, inst.image, inst.env = "workbench", "", "", {}
@@ -430,6 +456,18 @@ class Settings:
             self.base = {}
         else:
             self.instances.pop(name, None)
+        self.save()
+
+    def rename_instance(self, old: str, new: str) -> None:
+        """Give an instance another name, settings unchanged. Renaming 'default' turns it
+        into a named instance (the others keep the values they inherited)."""
+        inst = self._resolve(old)  # not get(): a one-off GDL_BACKEND must not be saved
+        if old == "default":
+            self.remove_instance("default")
+        else:
+            self.instances.pop(old, None)
+        inst.name = new
+        self._store(inst)
         self.save()
 
     def free_port(self, exclude: str = "", start: int = 8888) -> int:

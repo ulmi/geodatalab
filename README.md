@@ -10,7 +10,15 @@
 
 ---
 
-A headless GIS workstation served through JupyterLab and [JupyterGIS](https://jupytergis.readthedocs.io). Use the browser, VS Code Dev Containers, or a shell. One manager drives every backend, with the same profiles and the same folder layout.
+A GIS workstation you don't have to set up by hand every time. Python GIS, GRASS, R, lidar tools, databases, the usual suspects, served through JupyterLab, marimo, QGIS or a plain shell. A small terminal app (the **manager**) creates and runs them. You can have several of these **instances** going at once, each with its own packages, folders and port, and they don't step on each other's toes.
+
+It runs either in a container (Podman or Docker) or in a pixi environment, which needs neither a container runtime nor root. Your workspace and data folders show up in the same place on both, so a notebook doesn't care which one it's on.
+
+Every instance has its own lock with the exact version of every package, so updating one never drags the others along, and a project you park for six months still builds the same when you come back. About to break something? Take a snapshot first. More in [Reproducibility](#reproducibility).
+
+## Contents
+
+[About](#about) · [Quick start](#quick-start) · [The manager](#the-manager) · [Profiles](#profiles) · [Your own packages](#your-own-packages-pixi) · [Reproducibility](#reproducibility) · [GUI apps](#gui-apps-qgis-and-grass-gis) · [Services](#services-postgis-and-friends) · [Folders](#workspace-and-data-folders) · [Backends](#backends) · [Terminal tools](#terminal-tools) · [Scripting](#scripting) · [Settings](#settings) · [Development](#development) · [To do](#to-do) · [Credits](#credits)
 
 ## About
 
@@ -18,7 +26,7 @@ This grew out of several projects, cause I was tired of setting up every machine
 
 ## Quick start
 
-The only thing to install is [pixi](https://pixi.sh). Docker or Podman is needed only for the container backend.
+All you need is [pixi](https://pixi.sh). Podman or Docker only if you want the container backend.
 
 ```bash
 # Linux / macOS
@@ -31,89 +39,216 @@ cd geodatalab
 pixi run gdl          # opens the manager
 ```
 
-**Checkout on a drive that can't run programs** (mounted `noexec`, such as some data disks): pixi keeps its environments inside the checkout by default, so tell it to put them in its cache folder *before* the first run:
+> Cloned it onto a drive mounted `noexec` (some data disks are)? Programs can't run from there, and pixi keeps its environments inside the checkout. Send them to pixi's cache folder before the first run with `pixi config set --local detached-environments true`. You can change your mind later in GDL Settings.
 
-```bash
-pixi config set --local detached-environments true   # only this checkout; or a folder instead of true
-```
+The manager starts empty. Press **n** (or click **+ New**) and the wizard asks:
 
-Change it later in **GDL Settings**.
-
-The manager opens on an empty list. Press **n** (or **New instance…**) and the wizard asks three things:
-
-1. **What do you want?** Work with data (forestry, remote sensing, data wrangling, climate, networks, cartography, teaching, or just Python), one of the classic profiles (kitchen, lab, institute, r+julia), a **service** such as PostGIS, or an environment from a recipe file. The panel beside the list shows what each one contains, where it can run and, next to its name, about how much disk it needs.
-2. **How should it run?** pixi or a container (one that can't work on this machine says why), the front end (JupyterLab, marimo or none) and your workspace folder. For a service: the image.
-3. **A name**, suggested from your choice. *Build it now* is ticked, so a workbench starts building right away; then press **s** to start.
-
-The settings go to `geodatalab.toml`. Without `-i`, the scripting commands use the instance called `default`, or the only one if there is just one.
+1. What do you want? A profile to work with data, a GUI app like QGIS, a service like PostGIS, or an environment someone sent you as a recipe file. The panel on the right tells you what's in it, where it runs and roughly how much disk it eats.
+2. How should it run? pixi or a container, JupyterLab, marimo or nothing, and where your workspace is. If something can't work on your machine, it says so instead of failing later.
+3. A name. It suggests one. *Build it now* is ticked, so it gets going straight away. When it's done, **s** starts it.
 
 ![Creating a forestry workbench: pick what you want, how it runs, a name](images/new-instance.gif)
 
 ## The manager
 
+Instances on the left, the selected one on the right. Everything has a key, and **?** shows them all if you forget (I do).
+
+| Tab | What's there |
+|-----|--------------|
+| **Overview** | State, URL, folders, versions, when it was last built. Click **▣** next to a value to copy it. Rename (**F2**), Duplicate and Export recipe live here too |
+| **Monitor** | CPU and memory of this instance only. Its notebooks (idle, busy, or "idle" but secretly still crunching), their processes, the live log |
+| **Settings** | Backend, profile, front end, port, workspace, container limits, **Packages** and **Data folders** |
+| **History** | Snapshots of the environment, to go back to (see [Reproducibility](#reproducibility)) |
+| **GDL Tools** | Free disk space (**k**): pixi cache, unused envs and images, leftovers. You pick what goes |
+| **GDL Activity** | What the manager is up to (builds, locks, deletes), with a progress bar |
+| **GDL Settings** | Where pixi puts environments, Podman or Docker, notifications, theme |
+
+Above the list, **↕** sorts it and **/** filters it. If a long build finishes while you're off doing something else, you get a nudge, and a desktop notification if it took over a minute.
+
+**d** deletes an instance and its files (its env or image, unless another instance uses it too). Tick *Keep these files on disk* if you only want it off the list. Your workspace and data are never touched, by delete or by the cleaner.
+
+Quitting the manager doesn't stop Jupyter.
+
+## Profiles
+
+A profile is what goes in a workbench. They're made of bundles (GIS, maps, databases, R, …) and you can tweak them per instance, see [Your own packages](#your-own-packages-pixi).
+
+| Profile | What's in it | Runs on |
+|---------|--------------|---------|
+| `minimal` | Python and pip. That's it. Add what you need and live in the shell | anywhere |
+| `teaching` | JupyterLab, Python GIS, maps, leafmap. Small, installs fast on any laptop | anywhere |
+| `kitchen` | Python GIS, scikit-learn, scikit-image, xarray-spatial, PySAL (libpysal, esda, mgwr, momepy), JupyterLab, JupyterGIS, DuckDB, whitebox | anywhere |
+| `lab` | kitchen plus GRASS GIS, SAGA GIS, netCDF4, h5py *(default)* | anywhere (SAGA: container only, for now) |
+| `institute` | lab plus R, Julia and rpy2 | pixi: Linux · container: anywhere |
+| `r+julia` | JupyterLab with R and Julia, no GIS | pixi: Linux · container: anywhere |
+| `remote-sensing` | STAC catalogues (pystac-client, odc-stac), spectral indices (spyndex), Google Earth Engine (earthengine-api, geemap), ML, netCDF/HDF5 | anywhere |
+| `data` | DuckDB (with its CLI and the spatial, pdal and raster extensions), polars, pyarrow, pyogrio, dask-geopandas, PostGIS, plus visidata and viewinline for the terminal | anywhere |
+| `climate` | netCDF, GRIB (cfgrib), zarr, cf-xarray, MetPy, Cartopy | anywhere |
+| `urban` | OpenStreetMap (osmnx, quackosm, pyrosm), networkx, pandana, PySAL, momepy | anywhere |
+| `cartography` | leafmap, lonboard, contextily basemaps, mapclassify | anywhere |
+| `forestry` | Lidar (laspy, LAZ, PDAL), forest structure (pyforestscan, detectree), terrain and hydrology (pysheds, xarray-spatial, pytopocomplexity, dsm2dtm), satellite imagery, whitebox, DuckDB with point clouds, and R with **lidR**, **lasR**, terra, RStoolbox, ForestTools, rGEDI, rgeomorphon | pixi: Linux · container: anywhere |
+
+"anywhere" means both backends on Linux x86-64, Apple Silicon Macs and Windows x64. Disk, for scale: `kitchen` is about 1.9 GB, `lab` 2.5 GB, `institute` 4.3 GB.
+
+Front end, per instance in Settings: **JupyterLab** (default), **[marimo](https://marimo.io)** (reactive notebooks that are plain `.py` files, comes with every profile that has JupyterLab) or **none** if the shell (**h**) or VS Code is your thing.
+
+## Your own packages (pixi)
+
+**Settings → Packages** lists all the bundles, with the profile's ones ticked. Tick, untick, and add single packages under *Extra packages*: a name, a version if you care (`3.7` means any 3.7.x; `>=3,<4` and `==3.7.1` work too), and conda-forge or PyPI. Can't remember the exact name? **Search…** looks it up on conda-forge, part of the name is enough.
+
+Each package gets a row with the version it ended up with. **Remove** crosses one out, press it again and it's back. Nothing actually happens until **Apply…**. Then the instance's environment is solved again (locked for this machine, keeping the versions it already had) and rebuilt. Other instances on the same profile don't notice a thing. **Back to the profile…** undoes the whole adventure.
+
+Some bundles drag in others (`lidr` and `rpy2` need `r`), and the picker ticks those for you. A nice way to start is `minimal` plus only what you need; tick `jupyter` or `marimo` if you want a front end. Container workbenches stick to their profile for now.
+
+## Reproducibility
+
+This is the whole point, really: set it up once, come back whenever, find it the way you left it.
+
+### Locks
+
+Every instance has its own **lock**: the exact version of every package, down to the file it was downloaded from and its checksum. A build installs what the lock says. Nothing newer, nothing older, no surprises.
+
+- A new pixi instance starts from the repo's `pixi.lock`. Its first Build copies its profile's part into `.gdl/<name>/env/pixi.lock`, so it gets the same versions everyone starts with, without waiting for a solver.
+- From then on that lock is the instance's alone. Update one instance and the others stay exactly where they were.
+- Container instances work a bit differently: the lock is per profile (`requirements/locks/<profile>.lock`), but each instance keeps the image it was built with, tagged `geodatalab:i-<name>`, so building the profile again for someone else doesn't swap it under you.
+
+Three keys decide when versions move:
+
+| Key | What it does |
+|-----|--------------|
+| **b** Build | Installs exactly what the lock says. Safe: nothing changes |
+| **l** Lock | Asks for the newest versions that fit and writes a new lock. Installs nothing yet |
+| **u** Update | Lock, then Build, then a restart if it was running |
+
+If geodatalab itself changed in the meantime (a newer version added a package or a pin to the profile), Build still sticks to your lock and just tells you. Lock or Update brings the change in when you want it.
+
+### Snapshots: take one, go back
+
+1. **History → Snapshot now**, with a note if you like ("before the QGIS update").
+2. Later, highlight a snapshot to see what going back would add, remove or change.
+3. **Restore…** puts exactly those versions back and rebuilds. Only that instance is affected.
+
+A good habit: snapshot, then Update. Don't like the result? Restore, and you're back in a minute.
+
+Snapshots happen only when you ask. They keep the environment, not your workspace or data, and not stuff you `pip install`ed by hand (it tells you which). On the container backend a snapshot is just another tag on the image, so it costs almost nothing. From a terminal: `gdl snapshot --label "…"`, `gdl history`, `gdl restore ID`.
+
+### Recipes: another machine, or next year
+
+**Export recipe…** (Overview, or **e**) writes the environment to one small text file, `~/<name>.gdlenv.toml`: settings plus the whole lock, no data and no paths from your machine. Keep it with the project. On another machine, or a year later: **n** → *From a recipe file*, say where the workspace and data folders are, and it builds the same thing.
+
+It even works when that geodatalab no longer has the recipe's profile: the lock is the whole environment, only extras like CRAN packages aren't added again (it tells you). Two catches. If you changed the instance in Packages, its lock is for your kind of machine only, so a Linux recipe won't build on a Mac. And a container recipe only remembers the image tag: if that image is gone, it rebuilds from today's locks.
+
+### What isn't locked
+
+- The Debian packages inside the container image (GRASS, SAGA, system libraries) follow Debian trixie's updates.
+- CRAN packages (`forestry`) and DuckDB extensions are whatever is current when you build.
+- The base image isn't pinned to an exact digest (yet).
+- Anything you `pip install` by hand.
+
+So the pixi and Python side is exact, and the container's system layer can drift a little.
+
+## GUI apps: QGIS and GRASS GIS
+
+The wizard has a **GUI apps** section for **QGIS**, **QGIS LTR** and **GRASS GIS** (pixi only). These have nothing to start. **a** (or *Open* in Overview) installs the app the first time and opens it, with your workspace, data folders and database addresses set, same as a notebook gets.
+
+Overview shows the version. *Check for updates* asks conda-forge, and **u** moves to the newest release of the same line, so LTR stays LTR. The apps use your usual QGIS/GRASS settings and plugins unless you give the instance its own (*App settings*). On Linux, *Add to app menu* puts it in your desktop menu, icon and all.
+
+You can also tick `qgis`, `qgis-ltr` or `grass` into any pixi workbench and have the app next to JupyterLab. QGIS and GRASS only agree to share an environment with QGIS LTR, so for the newest of both, make two instances. Apple Silicon Macs don't have QGIS 4 on conda-forge yet (3.40 is the latest there).
+
+## Services: PostGIS and friends
+
+The manager also runs ready-made service containers from [`templates/`](templates/). **n**, pick one under *Run a service* (PostGIS, say), then the image (Debian or Alpine), the version (PostgreSQL 15 to 19, PostGIS 3.7) and, if you like, a **database folder**. Then **s**.
+
+![Step 2 of the wizard for a PostGIS service](images/tui2.png)
+
+Every workbench finds the service's address in `GDL_SERVICE_<NAME>`, already right for wherever it runs:
+
+```python
+import os
+from sqlalchemy import create_engine
+eng = create_engine(os.environ["GDL_SERVICE_GISDB"])
+gdf.to_postgis("parcels", eng)            # psycopg2 + GeoAlchemy2 come with every GIS profile
 ```
-┌ Instances ───────────────┐┌ Overview │ Monitor │ Settings │      GDL … ┐
-│ default  pixi       8888 ││ default   pixi · kitchen · jupyterlab · port 8888 │
-│ pinhel   container  8890 ││ State:      healthy                             │
-│                          ││ URL:        http://localhost:8888/lab?token=…   │
-└──────────────────────────┘└─────────────────────────────────────────────────┘
- s Start  x Stop  r Restart  o Open  c Copy URL  h Shell  b Build  l Lock  u Update  f Logs  n New  d Delete  q Quit
+
+**Database folder.** Leave it empty and the data lives in a container volume, gone when you delete the instance. Give it a folder of yours and the database sits there instead, outside the container: delete the instance, make a new one pointed at the same folder, and you're back, password and all. The wizard tells you what it finds in the folder, and if the database there is another PostgreSQL version it switches to the one that opens it. You don't have to reuse anything, though: an empty folder (or none) gives a fresh database. On Linux the files belong to the container's postgres user, so to remove the folder by hand use `podman unshare rm -rf <folder>` (Podman) or `sudo` (Docker).
+
+**Versions.** Another PostGIS on the same PostgreSQL (3.6 → 3.7, say) is just a new image: change it in Settings → Image, restart, then run `SELECT postgis_extensions_upgrade();` in the shell (**h**). A new PostgreSQL major (17 → 18) can't open the old data; geodatalab refuses to start it rather than let it fail halfway. Make a new instance with the new version and another folder, then carry the data over with `pg_dumpall` and `psql`.
+
+Containers find each other by name on the `geodatalab` network. Ports are published on `127.0.0.1`, so pixi workbenches and QGIS use `localhost:<port>`. The password is generated for you. **h** opens `psql`, **u** pulls a newer image, and your own templates go in `templates.d/`.
+
+## Workspace and data folders
+
+Same layout on every backend, so notebooks move between them untouched:
+
+```
+workspace/        your workspace (read-write)
+data/<name>/      each data folder (read-only is enforced on the container backend)
 ```
 
-- **Overview:** state, URL and folders of the selected instance.
-- **Monitor:** what the selected instance uses — its pixi env's processes (Jupyter, kernels and whatever they start) or everything in its container, nothing else on the machine. CPU (in cores, of all cores) and memory as dot-matrix graphs; **Notebooks** with idle/busy/background, CPU, memory, processes and threads of each kernel *including the processes it started* (multiprocessing, joblib); foldable **Processes** and **Log** (the workbench log, live while open; **f** opens it). "background" = Jupyter says idle but the notebook's threads or processes are still working.
-- **Settings:** the selected instance's backend, profile, front end, port, workspace, start folder; folded panels for container limits, **Packages** (pixi, see below) and **Data folders** (add/remove, read-only, where Jupyter opens). You can switch backend while the instance is stopped; then build (**b**) the new backend's env or image before starting.
-- **GDL Tools:** Free disk space (shortcut **k**): pixi cache, unused envs and images, leftovers of deleted instances — you pick.
-- **GDL Activity:** what the manager itself does: builds, locks, deletes, clean-ups.
-- **GDL Settings:** settings for the manager itself, for every instance: where pixi puts environments (in the checkout, pixi's cache folder, or a folder of yours), the container runtime (auto, Podman or Docker) and the theme.
-
-
-
-**Delete** (**d**) removes the instance together with its files: its pixi env or container image (unless another instance shares it), a service's data volume, and `.gdl/<name>`. Tick *Keep these files on disk* to only forget the instance. **Free disk space** (GDL Tools tab, or **k**) lists what can go without affecting any instance (pixi download cache, unused envs and images, leftovers of deleted instances) with sizes; you pick. Workspace and data folders are never touched.
-
-Jupyter keeps running after you quit the manager.
-
-### Your own mix of packages (pixi)
-
-A profile is a list of *bundles* (GIS, maps, databases, R, …). **Settings → Packages** shows them all with the profile's ticked: tick or untick bundles, and type any extra conda-forge package (`qgis`, `pyproj>=3.7`) or PyPI one (`pypi:viewinline`). **Apply…** gives this instance its own environment (locked for this machine, keeping the versions it already has) and rebuilds it. Other instances on the same profile are not affected. **Back to the profile…** returns it to the shared environment. Start `minimal` and add only what you need, or add a front end: the Front end choice follows the bundles (tick `jupyter` or `marimo`). Container workbenches keep their profile's packages for now.
-
-```bash
-pixi run gdl -i pinhel packages                                  # show bundles + extras
-pixi run gdl -i pinhel packages --bundles=+db,-leafmap --extras="qgis pypi:viewinline"
-pixi run gdl -i pinhel packages --reset                          # back to the profile
+```python
+import os
+from pathlib import Path
+dem = Path(os.environ["GDL_DATA"]) / "ccdrn" / "dem.tif"   # or os.environ["GDL_DATA_CCDRN"]
 ```
 
-A recipe exported from such an instance carries the choice along.
+Data folders are added in **Settings → Data folders**.
 
-### GUI apps: QGIS and GRASS GIS (pixi env only)
+## Backends
 
-The wizard's **GUI apps** section makes an instance for **QGIS** (latest), **QGIS LTR** or **GRASS GIS**. There's nothing to start: **Open** (**a**, or *Open QGIS* in Overview) installs it the first time and opens the app; it gets the workspace, data folders and service URLs like a notebook does. Overview shows the installed version; **Check for updates** asks conda-forge, **Update** (**u**) moves to the newest release of the same line (LTR stays LTR). To switch LTR ↔ latest, change the profile in Settings and Build. The apps use your normal QGIS/GRASS settings and plugins unless *App settings* says *Own for this instance*. **Add to app menu** (Overview, Linux) puts the app in your desktop's application menu with its own icon; clicking it opens the app (installing it the first time). **Remove from app menu** takes it out again, and so does deleting the instance. CLI: `pixi run gdl -i qgis app` opens it, `pixi run gdl -i qgis menu [--remove]`. QGIS LTR (Qt 5) runs through XWayland. On Linux, GUI apps get your system's `libdrm` so the env can use your Mesa driver for OpenGL (3D map view) and OpenCL (QGIS → Settings → Options → Acceleration); `OCL_ICD_VENDORS` and `RUSTICL_ENABLE` are set for Mesa's OpenCL (AMD → radeonsi, Intel → iris) unless you set them.
+| Backend | What runs | Good to know |
+|---------|-----------|--------------|
+| `pixi` | A conda-forge environment, Jupyter as a normal process | No container runtime, no root. Linux x86-64, Apple Silicon Macs, Windows x64. No SAGA yet (it's not on conda-forge) |
+| `container` | A Podman or Docker image on Debian trixie | Everything, SAGA and lasR included. Linux, macOS, Windows |
 
-You can also tick `qgis`, `qgis-ltr` or `grass` into any pixi workbench (Settings → Packages) and open the app next to JupyterLab. QGIS and GRASS together in one environment only solve with QGIS LTR, and QGIS then drops to 3.40; for the newest of both, use two instances. QGIS LTR comes from main conda-forge (the 3.44 line), not the `qgis_ltr` label: that label is served without conda-forge's fast CDN and is too slow to download. On macOS (Apple Silicon) conda-forge has no QGIS 4 yet (latest = 3.40) and no 3.44 LTR that installs.
+On pixi, `institute`, `r+julia` and `forestry` are Linux only (conda-forge has no Julia for macOS or Windows, and R's lidR is Linux only), so use the container there. The wizard greys out what can't work and tells you why. You can switch an instance's backend in Settings while it's stopped, then Build.
 
-### Moving an environment to another machine
+Remote box? Clone it there, `ssh box 'cd geodatalab && pixi run start'`, then `ssh -L 8888:localhost:8888 box`.
 
-**Export recipe…** (Overview, or **e**) saves the selected workbench's environment as one plain-text file, `~/<name>.gdlenv.toml`: its settings and the exact version of every package (no data, no machine paths). On the other machine: **n** → *From a recipe file*, pick the file, fill in the workspace and a path for each data folder it names; the manager builds the same environment from it. The imported instance gets its own environment, so other instances there are not affected.
+VS Code Dev Containers work too: `.devcontainer/` uses the same compose files, so VS Code sees the same `/gdl/workspace` and `/gdl/data/<name>`. Build the image, then *Reopen in Container*.
 
-```bash
-pixi run export ~/pinhel.gdlenv.toml                     # scripting: export the default instance
-pixi run import ~/pinhel.gdlenv.toml --name pinhel --workspace ~/work --data ccdrn=/media/disk/CCDRN
+## Terminal tools
+
+For the shell (**h**, which already has the workspace, data folders and `GDL_SERVICE_*` set):
+
+| Tool | What it does | Where |
+|------|--------------|-------|
+| GDAL (`gdalinfo`, `ogr2ogr`, …), PDAL | Poke at, convert and reproject rasters, vectors and point clouds | Every image; pixi profiles with GIS |
+| [visidata](https://www.visidata.org) | Browse and filter tables (CSV, Parquet, SQLite, …) | `data` |
+| [viewinline](https://pypi.org/project/viewinline/) | Draws rasters, vectors and tables right in the terminal, even over ssh | `data` |
+| `duckdb` | SQL on files, with the [spatial](https://duckdb.org/docs/extensions/spatial/overview), [pdal](https://github.com/ahuarte47/duckdb-pdal) and [raster](https://github.com/ahuarte47/duckdb-raster) extensions already installed, so they work offline | `data`, `forestry` (no CLI on Windows pixi) |
+
+```sql
+LOAD pdal; LOAD spatial;
+SELECT count(*), avg(Z) FROM PDAL_Read('/gdl/data/lidar/tile.laz');
 ```
 
-For a container workbench the recipe carries the image tag; the other machine rebuilds it from the same locks.
+Want them in another pixi workbench, even `minimal`? Tick `cli` or `duckdb` in Packages.
 
-For scripts, the same operations are pixi tasks:
+## Scripting
+
+Anything the manager does, the terminal can do. `-i NAME` picks the instance; leave it out and you get `default`, or the only one there is.
 
 ```bash
 pixi run start | stop | restart | status | url | open | logs | shell
-pixi run build [--profile lab] [--no-cache]
-pixi run lock [lab ...]
-pixi run gdl -i pinhel start          # any command, for a named instance
+pixi run build [--profile lab] [--no-cache]     # build the env or image
+pixi run lock                                   # this instance to the latest versions (only this one)
+pixi run gdl -i pinhel update                   # re-lock, rebuild, restart
+
+pixi run gdl -i pinhel packages --bundles=+db,-leafmap --extras="qgis pypi:viewinline"
+pixi run gdl search geopand                     # find a conda-forge package
+pixi run gdl -i pinhel snapshot --label "before update"
+pixi run gdl -i pinhel history                  # list snapshots; restore ID goes back
+pixi run gdl -i pinhel rename pinhel-old        # or: duplicate NEW
+pixi run export ~/pinhel.gdlenv.toml
+pixi run import ~/pinhel.gdlenv.toml --name pinhel --workspace ~/work --data ccdrn=/media/disk/CCDRN
+pixi run gdl -i qgis app                        # open a GUI app; menu [--remove] for the app menu
 ```
 
-## Settings: `geodatalab.toml`
+`pixi.toml` comes from the same profiles as the image, so you can skip the manager altogether: `pixi run -e lab jupyter lab`.
 
-The manager edits it, and you can too. See [`geodatalab.example.toml`](geodatalab.example.toml). It isn't committed.
+## Settings
+
+The manager writes `geodatalab.toml`, but it's yours to edit too (there's a [`geodatalab.example.toml`](geodatalab.example.toml); the real one isn't committed):
 
 ```toml
 backend = "pixi"
@@ -126,169 +261,62 @@ name = "ccdrn"
 path = "/media/disk1/CCDRN"
 ro = true
 
-[instance.pinhel]     # another workbench: only what differs
+[instance.pinhel]     # another workbench: only what's different
 port = 8890
 profile = "kitchen"
 
 [gdl]                 # the manager itself (GDL Settings)
-runtime = "podman"    # "" = auto
+runtime = "podman"    # "" = whatever it finds
 theme = "nord"
 ```
 
-Where pixi puts environments isn't in this file: it is pixi's own `detached-environments` in `.pixi/config.toml`, so it works before the manager can start.
-
-A `.geodatalab` file from the old `geodatalab.sh` is converted automatically on first run, and the old file is kept as `.geodatalab.bak`.
-
-## Backends
-
-| Backend | What runs | Notes |
-|---------|-----------|-------|
-| `container` | Podman (preferred) or Docker image on `debian:trixie-slim` | Full stack incl. GRASS, SAGA, PDAL, lasR. Linux, macOS (Docker Desktop / Podman machine), Windows |
-| `pixi` | conda-forge environment, Jupyter as a host process | No container runtime or root. Linux x86-64, Apple Silicon Macs, Windows x64. **No SAGA yet** (not on conda-forge) and no pylasr (lasR from Python; the R lasR is in `forestry`) |
-
-**R and Julia on macOS and Windows:** conda-forge has no Julia for macOS or Windows, and its R lidR is Linux-only. So on pixi, `institute`, `r+julia` and `forestry` run on Linux only; on a Mac or a Windows PC, use the container backend for them. The wizard greys out a backend that can't work and says why.
-
-`pixi.toml` is generated from the same `requirements/profiles.toml` the image uses, so you can also skip the manager: `pixi run -e lab jupyter lab`.
-
-**Remote workbench:** clone it on the server, then `ssh box 'cd geodatalab && pixi run start'` and `ssh -L 8888:localhost:8888 box`.
-
-## Services: PostGIS and friends
-
-Next to workbenches, the manager runs ready-made **service containers** from templates in [`templates/`](templates/). Press **n**, pick a service under *Run a service* (for example **PostGIS**) and an image variant (Debian or Alpine). Then press **s** to start it.
-
-![Step 2 of the wizard for a PostGIS service](images/tui2.png)
-
-- Every container joins the `geodatalab` network, where instances reach each other **by name**: `postgresql://gis:…@gisdb:5432/gis`.
-- Services publish their port on `127.0.0.1`, so pixi workbenches, QGIS and other desktop apps use `localhost:<port>`.
-- Every workbench gets each service's address as `GDL_SERVICE_<NAME>`, already right for where it runs:
-
-```python
-import os, geopandas as gpd
-from sqlalchemy import create_engine
-eng = create_engine(os.environ["GDL_SERVICE_GISDB"])
-gdf.to_postgis("parcels", eng)            # psycopg2 + GeoAlchemy2 are in every GIS profile
-```
-
-- **Settings** sets the image, port, environment and `shm_size` (PostGIS starts with 1 GB instead of Docker's 64 MB). The password is generated per instance.
-- Data lives in a named volume (`geodatalab-<name>-data`). Deleting the instance removes it too, unless you tick *Keep these files on disk*; a kept volume shows up later under **Free disk space** (GDL Tools).
-- **Shell** (`h`) opens `psql`. **Update** (`u`) pulls a newer image.
-- Works with Docker and Podman. Your own templates go in `templates.d/`, which isn't committed.
-
-Workbenches also get `shm_size` in Settings (useful for Dask).
-
-## Workspace & data folders
-
-Every backend shows the folders in the same place:
-
-```
-workspace/        -> your workspace (read-write)
-data/<name>/      -> each data folder (read-only is enforced on the container backend)
-```
-
-Notebooks stay portable across backends:
-
-```python
-import os
-from pathlib import Path
-dem = Path(os.environ["GDL_DATA"]) / "ccdrn" / "dem.tif"   # or os.environ["GDL_DATA_CCDRN"]
-```
-
-## Profiles
-
-| Profile | Contents | Runs on |
-|---------|----------|--------------|
-| `minimal` | Just Python + pip, no front end: add what you need and work in the shell | anywhere |
-| `kitchen` | Python GIS + scikit-learn, scikit-image, xarray-spatial, PySAL (libpysal, esda, mgwr, momepy) + JupyterLab + JupyterGIS + DuckDB + whitebox | anywhere |
-| `lab` | kitchen + GRASS GIS + SAGA GIS + netCDF4 + h5py *(default)* | anywhere |
-| `institute` | lab + R + Julia + rpy2 | pixi: Linux · container: anywhere |
-| `r+julia` | JupyterLab + R + Julia only | pixi: Linux · container: anywhere |
-| `remote-sensing` | Satellite imagery: STAC catalogues (pystac-client, odc-stac), spectral indices (spyndex), Google Earth Engine (earthengine-api, geemap), ML, netCDF/HDF5 | anywhere |
-| `data` | Data wrangling: DuckDB (+ CLI and the spatial, pdal and raster extensions), polars, pyarrow, pyogrio, dask-geopandas, PostGIS; terminal tools visidata and viewinline (rasters and vectors drawn in the terminal) | anywhere |
-| `climate` | Climate and weather: netCDF, GRIB (cfgrib), zarr, cf-xarray, MetPy, Cartopy | anywhere |
-| `urban` | Networks and urban form: OpenStreetMap (osmnx, quackosm, pyrosm), networkx, pandana, PySAL, momepy | anywhere |
-| `cartography` | Maps to show: leafmap, lonboard, contextily basemaps, mapclassify | anywhere |
-| `teaching` | Light: JupyterLab + Python GIS + maps + leafmap, quick to install on any laptop | anywhere |
-| `forestry` | Lidar (laspy, LAZ, PDAL), forest structure (pyforestscan, detectree), terrain and hydrology (pysheds, xarray-spatial, pytopocomplexity, dsm2dtm), satellite imagery (STAC, spectral indices), whitebox, DuckDB with point clouds and rasters; R with **lidR**, **lasR**, terra, RStoolbox, ForestTools, rGEDI, rgeomorphon | pixi: Linux · container: anywhere |
-
-"anywhere" = on both backends, on Linux x86-64, Apple Silicon Macs and Windows x64. Sizes on disk, for scale: `kitchen` ~1.9 GB, `lab` ~2.5 GB, `institute` ~4.3 GB.
-
-## Reproducible builds and updates
-
-[`requirements/profiles.toml`](requirements/profiles.toml) lists what goes in: profiles are made of bundles (GIS, plots and maps, databases, GRASS, R, …), and everything else is generated from it. The lock files pin exact versions: `requirements/locks/*.lock` for the image, `pixi.lock` for pixi. Builds install from the locks; **Lock** (`l`) re-resolves to the latest versions and **Update** (`u`) re-locks, rebuilds and restarts. Commit the lock files.
-
-## Front ends
-
-How you work with a workbench, set per instance in **Settings**. A profile offers the front ends it has packages for.
-
-| Front end | What starts |
-|-----------|-------------|
-| `jupyterlab` | JupyterLab *(default)* |
-| `marimo` | [marimo](https://marimo.io): reactive Python notebooks, saved as plain `.py` files. In every profile that has JupyterLab |
-| `none` | Nothing: use the shell (**h**) or VS Code Dev Containers. The only one in `minimal` |
-
-Settings from before front ends are converted: `mode = "lab"` → `jupyterlab`, `idle` → `none`.
-
-## Terminal tools
-
-For work in the shell (**h**, which already has the workspace, the data folders and `GDL_SERVICE_*` set), with any front end or none:
-
-| Tool | What it does | Where |
-|------|--------------|-------|
-| GDAL (`gdalinfo`, `ogr2ogr`, `gdalwarp`, …) | Inspect, convert and reproject rasters and vectors | Every image; on pixi every profile but `minimal`, `teaching` and `r+julia` |
-| PDAL (`pdal info`, `pdal pipeline`, …) | Point-cloud pipelines | Same as GDAL |
-| [visidata](https://www.visidata.org) | Browse and filter tables (CSV, Parquet, SQLite, …) in the terminal | `data` |
-| [viewinline](https://pypi.org/project/viewinline/) | Draws rasters, vectors and tables right in the terminal, also over ssh | `data` |
-| `duckdb` | SQL on files from the shell; same version and extensions as the Python package | `data`, `forestry` (on pixi: Linux and macOS) |
-
-**DuckDB extensions.** In `data` and `forestry`, DuckDB comes with [spatial](https://duckdb.org/docs/extensions/spatial/overview), [pdal](https://github.com/ahuarte47/duckdb-pdal) (read point clouds: LAS/LAZ, COPC, …) and [raster](https://github.com/ahuarte47/duckdb-raster) installed during the build, so `LOAD pdal;` works offline, from Python or the CLI:
-
-```sql
-LOAD pdal; LOAD spatial;
-SELECT count(*), avg(Z) FROM PDAL_Read('/gdl/data/lidar/tile.laz');
-```
-
-viewinline uses `chafa` to draw in kitty, Ghostty and most Linux terminals (iTerm2 works without it). `chafa` is in the image and in pixi on Linux and macOS; Windows has no build. On pixi you can add just the ones you want to any workbench, `minimal` included: tick `cli` or `duckdb` in Settings → Packages, or type `visidata` as an extra package.
-
-## Environment variables
-
 | Variable | Effect |
 |----------|--------|
-| `JUPYTER_TOKEN` | Fixed auth token (unset = auto-generated) |
-| `GDL_INSTANCE` | Same as `-i <name>` |
-| `GDL_BACKEND` | One-off backend override |
-| `GDL_RUNTIME` | `podman` or `docker` for this run (overrides GDL Settings; default: podman if installed, else docker) |
-| `GDL_BIND` | Workbench listen address, pixi and container (default `127.0.0.1`; `0.0.0.0` = reachable from the network, token-protected) |
+| `JUPYTER_TOKEN` | Fixed Jupyter token (unset = a random one) |
+| `GDL_INSTANCE` | Same as `-i NAME` |
+| `GDL_BACKEND` | Use another backend this once |
+| `GDL_RUNTIME` | `podman` or `docker` this once |
+| `GDL_BIND` | Listen address (default `127.0.0.1`; `0.0.0.0` opens it to the network, still behind the token) |
 | `GDL_CONFIG` | Use another settings file |
 
-## VS Code Dev Containers
+## Development
 
-`.devcontainer/` uses the same compose files as the manager, so VS Code sees the same `/gdl/workspace` and `/gdl/data/<name>`. Build the image first, then **Reopen in Container**. The container starts with front end `none` (nothing but a shell). The Python interpreter and kernels are at `/venv`.
+[`requirements/profiles.toml`](requirements/profiles.toml) is where packages are decided; `pixi.toml` and the image's requirement files are generated from it. `pixi.lock` and `requirements/locks/` pin the exact versions new instances start from, so commit them. To move that starting point: `pixi run lock <profile> ...` (plain `pixi run lock` only re-locks the selected instance).
 
-## Build notes
+`pixi run test` runs the manager's tests. To check an environment, run `python tests/smoke.py` in its shell (in a container: `python /opt/geodatalab/smoke.py`).
 
-- Multi-stage image: compiled in a builder stage, runtime libraries only in the final image
-- SAGA and GRASS Python APIs come from Debian packages and are bridged into the venv through a targeted `.pth` (PEP 668-safe). The build fails if they can't be imported
-- Smoke test: in **Shell** (`h`), run `python /opt/geodatalab/smoke.py` (container) or `python tests/smoke.py` from the repo (pixi)
-- Tests for the manager: `pixi run test`
+The image is multi-stage. The SAGA and GRASS Python APIs come from Debian packages and are bridged into the venv without breaking PEP 668, and the build fails if they don't import.
+
+How it's put together: [`CLAUDE.md`](CLAUDE.md). What changed: [`CHANGELOG.md`](CHANGELOG.md).
 
 ## To do
 
+- [ ] **Docs and a website:** a proper user guide (install, each profile, how-tos) and a project page with screenshots.
 - [ ] **GUI apps, tried for real:** build and open QGIS, QGIS LTR and GRASS GIS on Linux, macOS and Windows.
-- [ ] **Custom environments:** a "pixi environment (custom)" choice in the wizard: start empty, pick the channels, set a command to run.
-- [ ] **Packages picker:** tick single packages inside a bundle, search conda-forge from the panel.
-- [ ] **Images for the new profiles** (remote-sensing, data, climate, urban, cartography, teaching), built when someone needs them.
-- [ ] **Snapshots:** keep an environment before changing it and go back to it (History tab).
+- [ ] **SAGA on pixi:** a conda-forge recipe for SAGA GIS (planned). And pylasr on pixi.
+- [ ] **Update geodatalab from the manager:** notice there's a new version, pull it, tell which instances need a rebuild.
+- [ ] **Custom environments:** start empty, pick your own channels, set a command to run.
+- [ ] **Packages on containers:** a per-instance image on top of the profile's image.
+- [ ] **Packages picker:** tick single packages inside a bundle.
+- [ ] **QGIS plugins** for forestry (Qsequoia2, TBk).
+- [ ] **Images for the newer profiles** (remote-sensing, data, climate, urban, cartography, teaching), built when someone needs one.
 - [ ] **Stacks:** services made of several containers, starting with G3W-SUITE (PostGIS + QGIS Server + web client).
 - [ ] **Agent-friendly CLI:** `--json` output, `gdl exec`, `gdl info`.
-- [ ] **SAGA on pixi** (needs a conda-forge recipe) and **pylasr on pixi**.
 - [ ] **Remote use:** `--host` to start a workbench over ssh and open the tunnel.
-- [ ] **Update geodatalab itself** from the manager: see that a newer version exists, pull it, regenerate and re-lock what changed, and tell which instances need a rebuild.
-- [ ] **Nix backend.**
+- [ ] **Nix backend.** maybe.
 - [ ] **More platforms:** Linux ARM and Intel Macs on pixi; R and Julia profiles on macOS and Windows.
 
-## Inspiration
+## Credits
 
-Ideas were borrowed, with thanks, from:
+geodatalab is mostly glue around other people's great work.
+
+**Built on**
+
+- [pixi](https://pixi.sh): installs and locks every environment, and runs the manager itself. The pixi backend is pretty much "let pixi do it".
+- [Textual](https://textual.textualize.io) (and [Rich](https://github.com/Textualize/rich) underneath): the whole terminal UI, from the instance list to the dot-matrix graphs.
+- [conda-forge](https://conda-forge.org): where nearly every package comes from.
+
+**Ideas borrowed, with thanks, from**
 
 - [lazydocker](https://github.com/jesseduffield/lazydocker) and [lazygit](https://github.com/jesseduffield/lazygit): one keyboard-driven screen for everything, a key per action in the footer
 - [btop](https://github.com/aristocratos/btop): the Monitor tab's graphs
@@ -297,3 +325,7 @@ Ideas were borrowed, with thanks, from:
 - [dtop](https://github.com/StakeSquid/dtop): container stats, log filtering and inspection in Textual
 - [LayerSmith](https://github.com/r0lfi/layersmith): reproducible, digest-pinned image builds and offline exports
 - [OSGeo4W](https://trac.osgeo.org/osgeo4w/): picking GIS packages from a curated list
+
+## License
+
+[MIT](LICENSE)

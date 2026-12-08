@@ -36,6 +36,7 @@ class Recipe:
     manifest: str = ""                                  # pixi.toml with one environment
     lock: str = ""                                      # its pixi.lock
     image: str = ""                                     # container: image reference
+    pip: list = field(default_factory=list)             # snapshots: packages added by hand with pip
 
     def dumps(self) -> str:
         """TOML with the manifest and lock as literal multi-line strings (kept verbatim,
@@ -222,24 +223,39 @@ def export_recipe(inst: Instance, path: Path, label: str = "") -> Path:
     return path
 
 
+def profile_note(profile: str) -> str:
+    """'' if this checkout knows the profile; else what a recipe/snapshot of it still gets."""
+    from .config import PROFILES
+    if not profile or profile in PROFILES:
+        return ""
+    return (f"Note: profile '{profile}' isn't in this geodatalab anymore. The environment is built exactly "
+            "from its lock; what the profile added after installing (CRAN packages, DuckDB extensions, "
+            "the Julia kernel) isn't added again.")
+
+
 def import_recipe(settings, recipe: Recipe, name: str, workspace: str,
                   data_paths: dict[str, str] | None = None) -> Instance:
     """Create instance `name` from `recipe`. Data folders get the paths given
     (a folder without a path is skipped). pixi: the instance gets its own env
-    project with the recipe's exact lock — Build installs it."""
+    project with the recipe's exact lock — Build installs it. A pixi recipe needs
+    no profile this checkout knows: its lock is the whole environment (profile_note)."""
+    import dataclasses
     from .config import _OLD_MODES, BACKENDS, KEYS, PROFILES, DataDir
     s = {k: v for k, v in recipe.settings.items() if k in KEYS}
     if "mode" in recipe.settings and "frontend" not in s:  # recipe from before front ends
         s["frontend"] = _OLD_MODES.get(recipe.settings["mode"], "jupyterlab")
-    if s.get("backend") not in BACKENDS or s.get("profile") not in PROFILES:
-        raise GdlError(f"Recipe has an unknown backend/profile: {s.get('backend')}/{s.get('profile')}.")
+    if s.get("backend") not in BACKENDS:
+        raise GdlError(f"Recipe has an unknown backend: {s.get('backend')}.")
     if s["backend"] == "pixi" and not (recipe.manifest and recipe.lock):
         raise GdlError("This pixi recipe has no manifest/lock.")
+    if s["backend"] != "pixi" and s.get("profile") not in PROFILES:
+        raise GdlError(f"This container recipe is for profile '{s.get('profile')}', which this geodatalab "
+                       "doesn't have, and an image can only be built from a profile.")
     paths = data_paths or {}
     data = [DataDir(d["name"], str(Path(paths[d["name"]]).expanduser()), bool(d.get("ro")))
             for d in recipe.data if paths.get(d["name"], "").strip()]
     inst = settings.new_instance(name)
-    inst = settings.update(inst, **s, workspace=str(Path(workspace).expanduser()), data=data)
-    if s["backend"] == "pixi":
-        write_env_project(inst, recipe.manifest, recipe.lock)
-    return inst
+    if s["backend"] == "pixi":  # the env first: the front ends offered come from it
+        write_env_project(dataclasses.replace(inst, profile=s.get("profile", inst.profile)),
+                          recipe.manifest, recipe.lock)
+    return settings.update(inst, **s, workspace=str(Path(workspace).expanduser()), data=data)

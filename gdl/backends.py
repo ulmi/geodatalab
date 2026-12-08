@@ -218,7 +218,7 @@ class Backend:
     def start(self, out: Out) -> None: ...
     def stop(self, out: Out) -> None: ...
     def build(self, out: Out, profile: str | None = None, no_cache: bool = False) -> None: ...
-    def lock(self, out: Out, profiles: list[str]) -> None: ...
+    def lock(self, out: Out, profiles: list[str] | None = None, repo: bool = False) -> None: ...
     def logs(self, out: Out, stop: threading.Event) -> None: ...
     def shell(self) -> tuple[list[str], dict | None, Path]: ...
     def token(self) -> str: ...
@@ -389,10 +389,19 @@ class Container(Backend):
         if subprocess.run([self.rt, "tag", f"geodatalab:{tag}", "geodatalab:latest"],
                           capture_output=True).returncode == 0:
             out("Tagged as geodatalab:latest")
-        self.settings.update(self.inst, profile=profile, image_tag=tag)
-        out(f"Build complete: geodatalab:{tag}")
+        # the instance keeps its own tag: a later build of the profile (by another instance,
+        # or the same month's tag replaced) doesn't change the image it starts from
+        own = instance_tag(self.inst)
+        if subprocess.run([self.rt, "tag", f"geodatalab:{tag}", f"geodatalab:{own}"],
+                          capture_output=True).returncode == 0:
+            self.settings.update(self.inst, profile=profile, image_tag=own)
+            out(f"Build complete: geodatalab:{tag}, kept for '{self.inst.name}' as geodatalab:{own}")
+        else:
+            self.settings.update(self.inst, profile=profile, image_tag=tag)
+            out(f"Build complete: geodatalab:{tag}")
 
-    def lock(self, out, profiles):
+    def lock(self, out, profiles=None, repo=False):  # images: the profile's uv lock (per profile)
+        profiles = profiles or [self.inst.profile]
         if self.inst.is_service:
             raise GdlError("A service has nothing to lock. Update (u) pulls a newer image.")
         m = platform.machine().lower()  # x86_64 / aarch64 / arm64 (macOS) / amd64 (Windows)
@@ -429,6 +438,9 @@ class Container(Backend):
             raise GdlError("Data folder(s) missing: " + ", ".join(f"{d.name} ({d.path})" for d in missing))
         self.ensure_network(out)
         if self.inst.is_service:
+            if self.inst.storage:
+                from .templates import prepare_folder
+                out(f"Database folder: {prepare_folder(self.inst, self.template)}")
             out(f"Starting [{self.inst.image}, port {self.inst.port}] ...")
             self._run_compose(out, "up", "-d")  # pulls the image if needed
             self._wait(out)
@@ -537,9 +549,30 @@ class Container(Backend):
 
 # ── pixi (conda-forge env, Jupyter as a host process) ──────────────────────────
 
+def instance_tag(inst: Instance) -> str:
+    """The image tag a container workbench keeps after its builds: its own, not the profile's."""
+    return f"i-{inst.name}"
+
+
+def same_env(a: str, b: str) -> bool:
+    """Two pixi manifests ask for the same packages (names, comments, [tool] aside)."""
+    import tomllib
+
+    def key(text: str) -> dict:
+        try:
+            d = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            return {"bad": text}
+        d.pop("tool", None)
+        d.get("workspace", {}).pop("name", None)
+        return d
+    return key(a) == key(b)
+
+
 class Pixi(Backend):
     MANIFEST = ROOT / "pixi.toml"
     LOCK = ROOT / "pixi.lock"
+    keep_lock = False  # set by a snapshot restore: Build must not re-solve the own env
 
     @staticmethod
     def exe() -> str:
@@ -687,17 +720,16 @@ class Pixi(Backend):
             if other.backend == "pixi" and other.env_name == env and not be.owns_env() and be.is_running():
                 raise GdlError(f"Instance '{n}' is running from the '{env}' environment. Stop it first.")
 
-    def lock(self, out, profiles):
-        if self.owns_env():
-            out(f"Re-solving the own env of '{self.inst.name}' to the latest versions ...")
-            run(self.px("update", manifest=self.project()[0]), out, env=self.clean_env())
-            out("Wrote its pixi.lock")
-            return
+    def lock(self, out, profiles=None, repo=False):
+        """Re-solve this instance's own env to the latest versions (its manifest first
+        regenerated from today's profiles.toml). repo=True: the shared pixi.lock of the
+        checkout instead (the versions new instances start from), for these profiles."""
+        if not repo:
+            return self._lock_own(out)
         gen().main([])
-        if own_env_profile(self.inst.profile):
-            from .packages import solve_own
-            solve_own(self.settings, self.inst, list(profile_info(self.inst.profile).get("bundles", [])), [], out)
-            return
+        profiles = [p for p in (profiles or [self.inst.profile]) if p in SHARED_PROFILES]
+        if not profiles:
+            raise GdlError("Nothing to lock in pixi.lock: GUI app profiles have only own envs.")
         if len(profiles) >= len(SHARED_PROFILES) or not self.LOCK.exists():
             out("Solving all environments → pixi.lock ...")
             progress(0, 0, "Solving all environments")
@@ -707,6 +739,54 @@ class Pixi(Backend):
             out(f"Updating {', '.join(profiles)} in pixi.lock ...")
             run(self.px("update", *envs), out, env=self.clean_env())
         out("Wrote pixi.lock")
+
+    def _lock_own(self, out) -> None:
+        self._refuse_while_building()
+        if not self.owns_env():
+            gen().main([])
+            if own_env_profile(self.inst.profile):  # GUI apps: their first own env is a solve anyway
+                from .packages import solve_own
+                solve_own(self.settings, self.inst, list(profile_info(self.inst.profile).get("bundles", [])), [], out)
+                return
+            self.adopt(out)
+        manifest = self.own_project(self.inst) / "pixi.toml"
+        want = self.wanted_manifest()
+        if want and not same_env(want, manifest.read_text(encoding="utf-8")):
+            manifest.write_text(want, encoding="utf-8")
+            out("Its package list follows profiles.toml as it is now.")
+        out(f"Re-solving the env of '{self.inst.name}' to the latest versions (only this instance) ...")
+        progress(0, 0, f"Solving the env of '{self.inst.name}'")
+        run(self.px("update", manifest=manifest), out, env=self.clean_env())
+        self._prefixes.pop(str(manifest), None)
+        out("Wrote its pixi.lock")
+
+    def adopt(self, out, inst: Instance | None = None) -> None:
+        """Give the instance its own env project: a copy of its profile's env from the shared
+        pixi.lock (same versions, no solve). From then on Lock/Update touch only it."""
+        from .recipe import env_manifest, extract_lock, write_env_project
+        inst = inst or self.inst
+        if not self.LOCK.exists():
+            raise GdlError("No pixi.lock in the checkout yet. Make it first: pixi run lock <profile>")
+        write_env_project(inst, env_manifest(inst.env_name, inst.name),
+                          extract_lock(self.LOCK.read_text(encoding="utf-8"), inst.env_name))
+        out(f"'{inst.name}' gets its own lock: a copy of '{inst.env_name}' from pixi.lock (same versions).")
+
+    def wanted_manifest(self, inst: Instance | None = None) -> str | None:
+        """The own manifest today's profiles.toml would give this instance (None = can't
+        tell: an env imported for a profile this checkout doesn't have)."""
+        from .config import own_choice
+        inst = inst or self.inst
+        choice = own_choice(inst)
+        try:
+            if choice:
+                from .packages import manifest
+                return manifest(inst, choice["bundles"], choice["extras"])
+            if inst.profile in SHARED_PROFILES:
+                from .recipe import env_manifest
+                return env_manifest(inst.env_name, inst.name)
+        except GdlError:
+            pass
+        return None
 
     def _check_platform(self, inst: Instance) -> None:
         """Clear error for a profile pixi.toml doesn't offer on this machine."""
@@ -744,7 +824,7 @@ class Pixi(Backend):
             origin = (self.own_project(self.inst) / "profile").read_text().strip() \
                 if (self.own_project(self.inst) / "profile").exists() else profile
             if origin == profile:
-                self._resolve_if_stale(out)
+                self._stale_note(out)
                 return self._build_own(out)
             out(f"Profile changed ({origin} → {profile}): its own env goes.")
             shutil.rmtree(self.own_project(self.inst))
@@ -755,37 +835,28 @@ class Pixi(Backend):
             self._guard_apps()
             solve_own(self.settings, self.inst, list(profile_info(profile).get("bundles", [])), [], out)
             return self._build_own(out)
+        # every workbench has its own lock: the first Build copies its profile's env from pixi.lock
         self._check_platform(dataclasses.replace(self.inst, profile=profile))
-        self._guard_env(profile)
         if profile_has(profile, "saga"):
             out("Note: SAGA GIS is not on conda-forge — use the container backend for SAGA.")
         if gen().main(["--check"]) or not self.LOCK.exists():
-            out("pixi.toml is out of date with requirements/ — regenerating and re-locking.")
-            self.lock(out, [profile])
-        target = dataclasses.replace(self.inst, profile=profile)
-        out(f"Installing environment '{target.env_name}' from pixi.lock ...")
-        self._install(out, self.px("install", "--locked", "-e", target.env_name), self.LOCK, target.env_name,
-                      self.prefix(target), f"Installing '{target.env_name}'")
-        self._post_install(out, target)
-        self.settings.update(self.inst, profile=profile)
-        out(f"Environment ready: {self.prefix(target)}")
+            out("pixi.toml is out of date with requirements/ — regenerating and re-locking it.")
+            self.lock(out, [profile], repo=True)
+        self.inst = self.settings.update(self.inst, profile=profile)
+        self.adopt(out)
+        self.inst = self.settings.update(self.inst)  # front end: what its env has
+        return self._build_own(out)
 
-    def _resolve_if_stale(self, out) -> None:
-        """An own env made from bundles (Packages, GUI apps) whose definition in profiles.toml
-        changed since: solve it again (current versions kept where they still fit)."""
-        from .config import own_choice
-        from .packages import manifest, solve_own
-        choice = own_choice(self.inst)
-        if not choice:
-            return  # e.g. imported from a recipe: its exact lock stays
-        try:
-            want = manifest(self.inst, choice["bundles"], choice["extras"])
-        except GdlError:
+    def _stale_note(self, out) -> None:
+        """Build installs the instance's lock as it is. If profiles.toml has moved on since
+        (a newer geodatalab, a new pin), say so: Lock or Update brings it in, on request."""
+        if self.keep_lock:
             return
+        want = self.wanted_manifest()
         path = self.own_project(self.inst) / "pixi.toml"
-        if path.read_text(encoding="utf-8") != want:
-            out("requirements/profiles.toml changed since this env was made: solving it again.")
-            solve_own(self.settings, self.inst, choice["bundles"], choice["extras"], out)
+        if want and not same_env(want, path.read_text(encoding="utf-8")):
+            out("Note: profiles.toml has changed since this env was locked. It stays as it is; "
+                "Lock (l) or Update (u) brings the changes in.")
 
     def _build_own(self, out):
         self._check_platform(self.inst)

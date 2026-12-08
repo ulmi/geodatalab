@@ -12,7 +12,10 @@ Extras: conda-forge match specs ("qgis", "pyproj>=3.7") or "pypi:<requirement>".
 """
 from __future__ import annotations
 
+import json
+import re
 import shutil
+import subprocess
 
 import tomli_w
 
@@ -30,6 +33,68 @@ def bundles() -> list[str]:
     return list(_PROFILE_DATA.get("bundle", {}))
 
 
+def needs(b: str) -> list[str]:
+    return list(bundle_info(b).get("needs", []))
+
+
+def with_needs(picked: list[str]) -> list[str]:
+    """picked + every bundle they need (also what those need)."""
+    out = list(picked)
+    for b in out:  # grows while it runs
+        out += [n for n in needs(b) if n not in out]
+    return out
+
+
+def needed_by(b: str, picked: list[str]) -> list[str]:
+    """Picked bundles that can't stay without `b` (directly or through another)."""
+    gone = {b}
+    changed = True
+    while changed:
+        changed = False
+        for p in picked:
+            if p not in gone and gone & set(needs(p)):
+                gone.add(p)
+                changed = True
+    return [p for p in picked if p in gone and p != b]
+
+
+def _vkey(v: str) -> tuple:
+    return tuple((0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"[._-]", v))
+
+
+def search(term: str, platform: str | None = None) -> list[tuple[str, str, str]]:
+    """conda-forge packages matching `term` (a part of the name, or a pattern with *):
+    [(name, newest version, "noarch" or the platform)], best matches first. [] = none."""
+    term = term.strip().lower()
+    if not term:
+        return []
+    pattern = term if any(c in term for c in "*?") else f"*{term}*"
+    plat = platform or host_platform()
+    try:
+        r = subprocess.run([Pixi.exe(), "search", "--json", "-p", plat, pattern], capture_output=True,
+                           text=True, errors="replace", env=Pixi.clean_env(), timeout=90)
+    except subprocess.TimeoutExpired:
+        raise GdlError("Searching conda-forge took too long (no internet?).") from None
+    if r.returncode:
+        if "No packages found" in r.stdout + r.stderr:
+            return []
+        raise GdlError("Searching conda-forge failed: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+    text = r.stdout[r.stdout.find("{"):]  # pixi may print "Using channels" first
+    try:
+        data = json.loads(text) if text else {}
+    except ValueError:
+        raise GdlError("pixi search gave an answer gdl can't read.") from None
+    best: dict[str, tuple[str, str]] = {}
+    for subdir, records in data.items():
+        for rec in records:
+            name, ver = rec.get("name", ""), str(rec.get("version", ""))
+            if name and (name not in best or _vkey(ver) > _vkey(best[name][0])):
+                best[name] = (ver, subdir)
+    bare = term.strip("*?")
+    rank = lambda n: (n != bare, not n.startswith(bare), len(n), n)  # noqa: E731
+    return [(n, *best[n]) for n in sorted(best, key=rank)]
+
+
 def current(inst: Instance) -> tuple[list[str], list[str]]:
     """(bundles, extras) the instance runs: its own choice, else its profile's bundles."""
     choice = own_choice(inst)
@@ -40,7 +105,25 @@ def current(inst: Instance) -> tuple[list[str], list[str]]:
 
 def parse_extras(text: str) -> list[str]:
     """'qgis "pyproj>=3.7" pypi:foo' -> specs; one per whitespace-separated word, commas too."""
-    return [w for w in text.replace(",", " ").split() if w]
+    return [w for w in re.split(r"\s+|,(?=\s*[A-Za-z])|,$", text.strip()) if w]
+
+
+def make_spec(name: str, version: str, pypi: bool) -> str:
+    """The extra-package spec for the picker's fields: '3.7' (or '=3.7') means any 3.7.x,
+    '==3.7' exactly that. (pixi reads a bare conda '3.7' as exact, with a warning.)"""
+    version = version.replace(" ", "")
+    if version[:1].isdigit() or (version[:1] == "=" and version[:2] != "=="):
+        version = version.lstrip("=").removesuffix(".*") + ".*"
+        version = ("==" if pypi else "=") + version
+    return ("pypi:" if pypi else "") + name + version
+
+
+def split_spec(spec: str) -> tuple[str, str, bool]:
+    """spec -> (name, version constraint, from PyPI)."""
+    pypi = spec.startswith("pypi:")
+    body = spec[5:] if pypi else spec
+    m = re.match(r"[^<>=!~*\s]*", body)
+    return m.group(0), body[m.end():], pypi
 
 
 def manifest(inst: Instance, picked: list[str], extras: list[str]) -> str:
@@ -75,6 +158,7 @@ def manifest(inst: Instance, picked: list[str], extras: list[str]) -> str:
 def diff(inst: Instance, picked: list[str], extras: list[str]) -> str:
     """'+gis -maps · extras +qgis' against what the instance runs now ('' = no change)."""
     old_b, old_x = current(inst)
+    picked = [b for b in bundles() if b in with_needs(picked)]
     parts = [f"+{b}" for b in picked if b not in old_b] + [f"-{b}" for b in old_b if b not in picked]
     xs = [f"+{x}" for x in extras if x not in old_x] + [f"-{x}" for x in old_x if x not in extras]
     return " ".join(parts) + (" · extras " + " ".join(xs) if xs else "")
@@ -90,7 +174,7 @@ def apply(settings, inst: Instance, picked: list[str], extras: list[str], out, b
     if be.is_running() or be.apps_running():
         raise GdlError(f"'{inst.name}' is running (or one of its GUI apps is open). "
                        "Stop / close it before changing its packages.")
-    picked = [b for b in bundles() if b in picked]  # file order, no repeats
+    picked = [b for b in bundles() if b in with_needs(picked)]  # + what they need; file order, no repeats
     extras = list(dict.fromkeys(extras))
     profile_bundles = list(profile_info(inst.profile).get("bundles", []))
     d = Pixi.own_project(inst)
@@ -98,9 +182,10 @@ def apply(settings, inst: Instance, picked: list[str], extras: list[str], out, b
         if own_choice(inst) is None:
             out("Same as the profile: nothing to change.")
             return False
-        out(f"Back to the shared '{inst.env_name}' env of the profile.")
+        out(f"Back to the profile: a fresh copy of '{inst.env_name}' from pixi.lock, still only for '{inst.name}'.")
         shutil.rmtree(d)
         Pixi._prefixes.pop(str(d / "pixi.toml"), None)
+        be.adopt(out)
         settings.update(inst)  # front end: back to one the profile has
         if build:
             be.build(out)
@@ -155,4 +240,6 @@ def solve_own(settings, inst: Instance, picked: list[str], extras: list[str], ou
 def describe(b: str) -> str:
     info = bundle_info(b)
     notes = [n for n in (info.get("pixi_missing"),) if n]
+    if needs(b):
+        notes.insert(0, "needs " + ", ".join(needs(b)))
     return info.get("description", "") + (f"  ({'; '.join(notes)})" if notes else "")

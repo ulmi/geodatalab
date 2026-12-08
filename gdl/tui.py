@@ -12,10 +12,12 @@ import threading
 import webbrowser
 from pathlib import Path
 
+from rich.style import Style
 from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.css.query import NoMatches
 from textual.containers import Center, Grid, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widget import Widget
@@ -30,7 +32,7 @@ from .config import (BACKENDS, FRONTENDS, INSTANCE_RE, LIMIT_KEYS, PROFILES, RUN
                      Instance, Settings, bundle_info, check_data_name, container_missing, default_frontend,
                      env_size_estimate, host_platform, instance_apps, instance_frontends, pixi_platforms, profile_frontends,
                      profile_info)
-from . import packages
+from . import packages, snapshots
 from .monitor import Monitor, Sample, braille, human, level_style
 from .cleanup import Item, delete_instance, instance_files, reclaimable
 from .recipe import Recipe, export_recipe, import_recipe
@@ -158,6 +160,177 @@ class DeleteDialog(ModalScreen):
         self.dismiss(None)
 
 
+class SearchDialog(ModalScreen):
+    """Find a conda-forge package by part of its name. Dismisses with the name, or None."""
+
+    def __init__(self, term: str = ""):
+        super().__init__()
+        self.term = term
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog", classes="search"):
+            yield Label(Text("Search conda-forge", style="bold"))
+            yield Input(self.term, placeholder="part of a name (or a pattern: geo*), Enter", id="q")
+            yield Static(id="s-status", classes="hint")
+            yield OptionList(id="s-results")
+            with Horizontal(classes="buttons"):
+                yield Button("Use", variant="primary", id="ok", compact=True, disabled=True)
+                yield Button("Cancel", id="cancel", compact=True)
+
+    def on_mount(self) -> None:
+        self.query_one("#s-results").display = False
+        if self.term.strip():
+            self.find(self.term)
+
+    @on(Input.Submitted, "#q")
+    def submitted(self, event: Input.Submitted) -> None:
+        self.find(event.value)
+
+    def find(self, term: str) -> None:
+        if term.strip():
+            self.query_one("#s-status", Static).update(f"Searching for “{term.strip()}” …")
+            self.run_search(term)
+
+    @work(thread=True, exclusive=True)
+    def run_search(self, term: str) -> None:
+        try:
+            found, err = packages.search(term), ""
+        except GdlError as e:
+            found, err = [], str(e)
+        self.app.call_from_thread(self.show_results, term.strip(), found, err)
+
+    def show_results(self, term: str, found: list, err: str) -> None:
+        results = self.query_one("#s-results", OptionList)
+        results.clear_options()
+        shown = found[:300]
+        results.add_options([Option(Text.assemble((f"{n:32}", "bold"), f" {v:14} ", (s, "dim")), id=n)
+                             for n, v, s in shown])
+        results.display = bool(shown)
+        more = f" (showing {len(shown)}: narrow it down)" if len(found) > len(shown) else ""
+        self.query_one("#s-status", Static).update(
+            Text(err, style="red") if err else f"No conda-forge package matches “{term}”." if not found
+            else f"{len(found)} found{more}. ↑ ↓ choose, Enter use. Newest version shown.")
+        self.query_one("#ok", Button).disabled = not shown
+        if shown:
+            results.highlighted = 0
+            results.focus()
+
+    @on(OptionList.OptionSelected, "#s-results")
+    def picked(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(event.option.id)
+
+    @on(Button.Pressed)
+    def done(self, event: Button.Pressed) -> None:
+        results = self.query_one("#s-results", OptionList)
+        if event.button.id == "ok" and results.highlighted is not None:
+            self.dismiss(results.get_option_at_index(results.highlighted).id)
+        elif event.button.id == "cancel":
+            self.dismiss(None)
+
+    def key_escape(self) -> None:
+        self.dismiss(None)
+
+
+TABS_HELP = [
+    ("Overview", "state, URL, folders and versions of the selected instance; ▣ after a value copies it"),
+    ("Monitor", "CPU and memory of the instance, its notebooks and processes, the live log"),
+    ("Settings", "backend, profile, front end, port, folders; Packages (bundles + extra packages, "
+                 "Search… on conda-forge) and Data folders"),
+    ("History", "snapshots of the environment: take one, see what going back changes, restore"),
+    ("GDL Tools", "Free disk space"),
+    ("GDL Activity", "what the manager does: builds, locks, deletes, with a progress bar"),
+    ("GDL Settings", "where pixi puts environments, container runtime, notifications, theme"),
+]
+KEY_NAMES = {"question_mark": "?", "slash": "/", "ctrl+p": "Ctrl+P", "f2": "F2"}
+
+
+class HelpScreen(ModalScreen):
+    """Every key and what each tab is for."""
+
+    def compose(self) -> ComposeResult:
+        app = self.app
+        keys = [(KEY_NAMES.get(b.key, b.key), b.description) for b in app.BINDINGS]
+        keys += [("Ctrl+P", "command palette (themes, quit, …)"), ("Tab", "next field / panel"),
+                 ("Esc", "close a dialog, clear the filter")]
+        from rich.console import Group
+        from rich.table import Table
+        grid = Table.grid(padding=(0, 2))
+        for _ in range(2):
+            grid.add_column(style="bold", no_wrap=True)
+            grid.add_column()
+        half = (len(keys) + 1) // 2
+        for left, right in zip(keys[:half], keys[half:] + [("", "")]):
+            grid.add_row(*left, *right)
+        tabs = Table.grid(padding=(0, 2))
+        tabs.add_column(style="bold", no_wrap=True)
+        tabs.add_column()
+        for t, d in TABS_HELP:
+            tabs.add_row(t, d)
+        body = Group(Text("Keys", style="bold"), grid, Text(""), Text("Tabs", style="bold"), tabs, Text(""),
+                     Text("Instances: + New makes one; ↕ changes the order (name, state, kind); "
+                          "/ filters by name. Rename and Duplicate are on Overview.", style="dim"))
+        with VerticalScroll(id="dialog", classes="help"):
+            yield Static(body, id="help-text")
+            with Horizontal(classes="buttons"):
+                yield Button("Close", variant="primary", id="ok", compact=True)
+
+    @on(Button.Pressed)
+    def done(self) -> None:
+        self.dismiss(None)
+
+    def key_escape(self) -> None:
+        self.dismiss(None)
+
+    def key_question_mark(self) -> None:
+        self.dismiss(None)
+
+
+COPY_MARK = "▣"  # in nearly every monospace font (⧉ / ❐ are not: they fall back or show a box)
+
+
+def copyable(value: str, shown: str | None = None, style: str = "") -> Text:
+    """A value in Overview followed by a copy icon: clicking the icon copies the value
+    (Textual highlights it on hover, like a button)."""
+    return Text.assemble((shown if shown is not None else value, style or ""), " ",
+                         (COPY_MARK, Style(meta={"@click": f"app.copy_text({value!r})", "copy": True})))
+
+
+class Overview(Static):
+    """Overview text; hovering a copy icon says what it does (a widget has one tooltip,
+    so it is set only while the mouse is over an icon)."""
+
+    def on_mouse_move(self, event) -> None:
+        tip = "Copy" if event.style.meta.get("copy") else None
+        if tip != self.tooltip:
+            self.tooltip = tip
+
+    def on_leave(self, event) -> None:
+        self.tooltip = None
+
+
+def desktop_notify(title: str, body: str) -> None:
+    """A desktop notification if the system has a tool for it (else nothing)."""
+    if sys.platform == "darwin":
+        script = f'display notification {body!r} with title {title!r}'.replace("'", '"')
+        argv = ["osascript", "-e", script]
+    elif sys.platform.startswith("linux") and shutil.which("notify-send"):
+        argv = ["notify-send", "--app-name=geodatalab", title, body]
+    else:
+        return
+    try:
+        subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def took(seconds: float) -> str:
+    s = int(round(seconds))
+    return f"{s // 3600}h {s % 3600 // 60:02d}m" if s >= 3600 else f"{s // 60}m {s % 60:02d}s" if s >= 60 else f"{s}s"
+
+
+BUILD_OPS = {"build", "update", "apply_packages", "restore_snapshot"}  # remembered as "last build"
+
+
 class Cleaner(ModalScreen):
     """Pick what to free. Nothing a configured instance needs is listed.
     Dismisses with the chosen items, or None."""
@@ -259,7 +432,8 @@ class Wizard(ModalScreen):
             yield Label(id="title")
             with Horizontal(id="step1", classes="step"):
                 yield OptionList(*items, id="what")
-                yield Static(id="details")
+                with VerticalScroll(id="details-box"):
+                    yield Static(id="details")
             with Vertical(id="step2-wb", classes="step"):
                 yield Label("Runs with")
                 yield Select([("-", "-")], allow_blank=False, id="backend")
@@ -278,6 +452,11 @@ class Wizard(ModalScreen):
             with Vertical(id="step2-svc", classes="step"):
                 yield Label("Image")
                 yield Select([("-", "-")], allow_blank=False, id="variant")
+                yield Label("Version", id="version-label")
+                yield Select([("-", "-")], allow_blank=False, id="version")
+                yield Label("Database folder")
+                yield Input(placeholder="empty: a container volume, deleted with the instance", id="svc-folder")
+                yield Static(id="svc-folder-hint", classes="hint")
                 yield Static(Text(f"Services join the '{NETWORK}' network: other containers reach "
                                   "them by instance name, pixi workbenches through localhost. Every "
                                   "workbench gets their addresses as GDL_SERVICE_<NAME>."), classes="hint")
@@ -339,7 +518,10 @@ class Wizard(ModalScreen):
             tp = self.templates[self.template]
             t = Text.assemble((tp.name, "bold"), "\n", tp.description, "\n\n")
             for v, img in tp.images.items():
-                t.append(f"· {v}: {img}\n")
+                t.append(f"· {v}: {img.replace(':{version}', ':<version>')}\n")
+            if tp.versions:
+                t.append("\nVersions: " + ", ".join(tp.label(v) for v in tp.versions[:3]) + ", …\n")
+                t.append("Keep the database in a folder of yours if you like: it outlives the instance.\n")
             t.append(f"\nA container on the '{NETWORK}' network; port {tp.port} inside.\n")
             return t
         if self.is_recipe:
@@ -394,8 +576,45 @@ class Wizard(ModalScreen):
         elif self.template:
             t = self.templates[self.template]
             sel = self.query_one("#variant", Select)
-            sel.set_options([(f"{v}  —  {img}", v) for v, img in t.images.items()])
+            sel.set_options([(f"{v}  —  {img.replace(':{version}', ':<version>')}", v) for v, img in t.images.items()])
             sel.value = next(iter(t.images))
+            ver = self.query_one("#version", Select)
+            ver.display = self.query_one("#version-label").display = bool(t.versions)
+            if t.versions:
+                ver.set_options([(f"{v}  —  {t.label(v)}" + ("  (default)" if n == 0 else ""), v)
+                                 for n, v in enumerate(t.versions)])
+                ver.value = t.versions[0]
+            self.folder_hint()
+
+    def service_image(self) -> str:
+        t = self.templates[self.template]
+        ver = self.query_one("#version", Select).value
+        return t.image_for(str(self.query_one("#variant", Select).value),
+                           str(ver) if t.versions and ver != Select.BLANK else "")
+
+    @on(Input.Changed, "#svc-folder")
+    @on(Select.Changed, "#version")
+    @on(Select.Changed, "#variant")
+    def folder_hint(self) -> None:
+        """Say what the typed database folder holds; an existing database picks its version."""
+        if not self.template:
+            return
+        from .templates import folder_state, image_major, read_marker
+        folder = self.query_one("#svc-folder", Input).value.strip()
+        kind, msg = folder_state(folder, self.template, self.service_image())
+        t, ver = self.templates[self.template], self.query_one("#version", Select)
+        if kind == "mismatch":  # a database of another major: offer the version that opens it
+            have = (read_marker(folder) or {}).get("major")
+            fit = next((v for v in t.versions if image_major(t.image_for("", v)) == have), None)
+            if fit:
+                ver.value = fit  # re-runs this hint
+                return
+        hint = self.query_one("#svc-folder-hint", Static)
+        if not folder:
+            hint.update("A folder of yours keeps the database outside the container: it outlives the instance, "
+                        "and a new instance pointed at it gets it back.")
+        else:
+            hint.update(Text(msg, style={"mismatch": "yellow", "foreign": "red"}.get(kind, "")))
 
     @on(Select.Changed, "#backend")
     def backend_why(self) -> None:
@@ -432,6 +651,13 @@ class Wizard(ModalScreen):
             if self.is_recipe and not self.recipe:
                 self.notify("Pick a recipe file first.", severity="error")
                 return
+            if self.template:
+                from .templates import folder_state
+                kind, msg = folder_state(self.query_one("#svc-folder", Input).value, self.template,
+                                         self.service_image())
+                if kind in ("mismatch", "foreign"):
+                    self.notify(msg, severity="error")
+                    return
             self.query_one("#name", Input).value = self.suggest_name()
             self.step = 3
         else:
@@ -500,7 +726,10 @@ class Wizard(ModalScreen):
                        "data": {d["name"]: self.query_one(f"#rd-{n}", Input).value.strip()
                                 for n, d in enumerate(self.recipe.data)}}
         elif self.template:
-            answer["variant"] = self.query_one("#variant", Select).value
+            ver = self.query_one("#version", Select).value
+            answer |= {"variant": self.query_one("#variant", Select).value,
+                       "version": str(ver) if self.templates[self.template].versions else "",
+                       "storage": self.query_one("#svc-folder", Input).value.strip()}
         else:
             answer |= {"backend": self.query_one("#backend", Select).value, "profile": self.profile,
                        "frontend": self.query_one("#frontend", Select).value,
@@ -514,6 +743,12 @@ class GeodatalabApp(App):
     #tabs { width: 1fr; }
     #side { width: 44; border-right: solid $primary-darken-2; }
     #side Label { padding: 0 1; text-style: bold; }
+    #side-head { height: 1; }
+    #side-head Label { width: 1fr; }
+    #side-head Button { width: auto; min-width: 0; margin-left: 1; }
+    #filter { display: none; margin: 0 1; }
+    #filter.on { display: block; }
+    #help-text { height: auto; }
     .logo { height: auto; padding-top: 1; }
     .logo-art { width: auto; }
     .logo-title { width: 1fr; text-align: center; padding-bottom: 1; }
@@ -536,6 +771,23 @@ class GeodatalabApp(App):
     #c-data, #limits, #c-pkgs { margin: 0 1; }
     #c-pkgs .hint { padding: 0 0 1 0; }
     #pk-bundles { height: auto; max-height: 16; }
+    #c-pkgs .title { text-style: bold; padding: 1 0 0 0; }
+    #pk-table { height: auto; max-height: 12; }
+    #pk-add { height: auto; padding-top: 1; }
+    #pk-name { width: 1fr; min-width: 18; }
+    #pk-version { width: 18; }
+    #pk-source { width: 21; }
+    #pk-add Button { width: auto; min-width: 0; margin: 1 0 0 1; padding: 0 1; }
+    #pk-row-actions { height: auto; padding-top: 1; }
+    #pk-row-actions Button { width: auto; min-width: 0; }
+    #pk-pending { height: auto; color: $warning; padding: 1 1 0 1; }
+    #history { padding: 0 1; }
+    #history .hint { padding: 0 1; }
+    #h-add { height: auto; padding: 1 1 0 1; }
+    #h-label { width: 1fr; }
+    #h-add Button { width: auto; min-width: 0; margin: 1 0 0 1; }
+    #h-table { height: auto; max-height: 14; margin: 1 1 0 1; }
+    #h-changes { height: auto; padding: 1 2; }
     #c-data .hint { padding: 0 0 1 0; }
     #monitor { padding: 0 1; }
     #progress-row { height: 1; margin: 0 1 1 1; display: none; }
@@ -561,14 +813,18 @@ class GeodatalabApp(App):
     #dialog { width: 72; height: auto; max-height: 100%; overflow-y: auto; padding: 1 2; border: thick $primary; background: $surface; }
     Ask, Wizard { align: center middle; }
     #dialog.wizard { width: 60%; min-width: 104; }
+    #dialog.search { width: 80; }
+    #s-results { height: 16; margin-top: 1; }
     #dialog.wizard.list { height: 60%; min-height: 32; }
     #step1 { height: 1fr; min-height: 10; }
     #what { width: 42; height: 100%; }
-    #details { width: 1fr; height: 100%; padding: 0 0 0 2; overflow-y: auto; }
+    #details-box { width: 1fr; height: 100%; padding: 0 0 0 2; }
+    #details { height: auto; }
     .step { height: auto; }
     #dialog .buttons { padding: 1 0 0 0; }
     #dialog .buttons Button { margin-right: 2; }
-    DeleteDialog, Cleaner { align: center middle; }
+    DeleteDialog, Cleaner, SearchDialog, HelpScreen { align: center middle; }
+    #dialog.help { width: 90; }
     #dialog .detail { padding: 0 0 0 4; height: auto; }
     """
     BINDINGS = [
@@ -578,6 +834,8 @@ class GeodatalabApp(App):
         Binding("f", "follow", "Log"), Binding("n", "new", "New inst."), Binding("d", "delete", "Del inst."),
         Binding("k", "cleanup", "Free space", show=False), Binding("e", "export", "Export", show=False),
         Binding("a", "app", "Open app", show=False),
+        Binding("f2", "rename", "Rename", show=False),
+        Binding("slash", "filter", "Filter", show=False), Binding("question_mark", "help", "Help"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -596,7 +854,21 @@ class GeodatalabApp(App):
             self.theme = "gruvbox"
 
     INSTANCE_ACTIONS = {"start", "stop", "restart", "open", "copy", "shell", "build", "lock", "update",
-                        "follow", "delete", "export", "app"}
+                        "follow", "delete", "export", "app", "rename", "duplicate"}
+
+    # shown in the panels of the selected instance: pending extra packages and their
+    # locked versions; its snapshots and (worked out on demand) its current versions
+    extras: list[str] = []
+    pk_sel: set = set()
+    locked: dict[str, str] = {}
+    snaps: dict = {}
+    now_versions: dict | None = None
+    extras_removed: list[str] = []
+    extras_applied: list[str] = []
+    last_rows: list | None = None  # the instance list as last measured (filter/sort repaint it)
+    last_url: str = ""
+    last_extra: list | None = None
+    op_hint: str = ""  # shown next to the progress bar: how long this took last time
 
     def check_action(self, action: str, parameters: tuple) -> bool | None:
         """Instance commands are greyed out in the footer (None) until an instance exists."""
@@ -616,22 +888,27 @@ class GeodatalabApp(App):
         with Horizontal():
             with Vertical(id="side"):
                 yield from logo()
-                yield Label("Instances")
+                with Horizontal(id="side-head"):
+                    yield Label("Instances")
+                    yield Button("↕ name", id="do-sort", compact=True)
+                    yield Button("+ New", variant="primary", id="do-new", compact=True)
+                yield Input(id="filter", placeholder="filter by name — Esc clears", compact=True)
                 yield DataTable(id="instances", cursor_type="row", zebra_stripes=True)
             with TabbedContent(id="tabs"):
                 with TabPane("Overview", id="tab-overview"), VerticalScroll():
-                    yield Static(id="overview")
+                    yield Overview(id="overview")
                     with Horizontal(classes="buttons"):
                         for name in ("start", "stop", "restart", "open", "copy"):
                             yield Button(name.capitalize() if name != "copy" else "Copy URL", id=f"do-{name}",
                                          compact=True)
-                        yield Button("New instance…", variant="primary", id="do-new", compact=True)
                     with Horizontal(classes="buttons", id="app-buttons"):
                         yield Button("Open app", variant="primary", id="do-app", compact=True)
                         yield Button("Check for updates", id="do-appcheck", compact=True)
                         yield Button("Add to app menu", id="do-menu", compact=True)
                     with Horizontal(classes="buttons"):
                         yield Button("Export recipe…", id="do-export", compact=True)
+                        yield Button("Rename…", id="do-rename", compact=True)
+                        yield Button("Duplicate…", id="do-duplicate", compact=True)
                 with TabPane("Monitor", id="tab-monitor"), VerticalScroll(id="monitor"):
                     yield Static(id="m-inst-head", classes="m-head")
                     with Horizontal(id="m-graphs"):
@@ -663,6 +940,8 @@ class GeodatalabApp(App):
                         yield Label("Image", classes="svc")
                         yield Input(id="f-image", classes="svc", placeholder="e.g. docker.io/postgis/postgis:17-3.5-alpine")
                         yield Label("Port", id="l-port"); yield Input(id="f-port", type="integer")
+                        yield Label("Database folder", classes="svc")
+                        yield Input(id="f-storage", classes="svc", placeholder="empty: a container volume")
                         yield Label("Environment", classes="svc")
                         yield Input(id="f-env", classes="svc", placeholder="KEY=value; KEY2=value")
                         yield Label("Workspace", classes="wb"); yield Input(id="f-workspace", classes="wb")
@@ -683,12 +962,23 @@ class GeodatalabApp(App):
                     with Horizontal(classes="buttons"):
                         yield Button("Save", variant="primary", id="save", compact=True)
                     with Collapsible(title="Packages", id="c-pkgs"):
-                        yield Static("pixi only. Tick bundles, add any conda-forge package (or pypi:<name>), "
+                        yield Static("pixi only. Tick bundles, add single packages (Search… finds conda-forge ones), then "
                                      "Apply: the instance gets its own env (locked for this machine, current "
                                      "versions kept) and is rebuilt. Other instances are not affected.",
                                      classes="hint", id="pk-hint")
                         yield SelectionList(id="pk-bundles")
-                        yield Input(id="pk-extras", placeholder="extra packages, e.g. qgis \"pyproj>=3.7\" pypi:viewinline")
+                        yield Static("Extra packages", classes="title")
+                        yield DataTable(id="pk-table", cursor_type="row", zebra_stripes=True)
+                        with Horizontal(id="pk-row-actions"):
+                            yield Button("Remove", id="pk-rm", compact=True)
+                        with Horizontal(id="pk-add"):
+                            yield Input(id="pk-name", placeholder="package name")
+                            yield Input(id="pk-version", placeholder="version")
+                            yield Select([("conda-forge", "conda"), ("PyPI", "pypi")], value="conda",
+                                         allow_blank=False, id="pk-source")
+                            yield Button("Add", id="pk-add-btn", compact=True)
+                            yield Button("Search…", id="pk-search", compact=True)
+                        yield Static(id="pk-pending")
                         with Horizontal(classes="buttons"):
                             yield Button("Apply…", variant="primary", id="pk-apply", compact=True)
                             yield Button("Back to the profile…", id="pk-reset", compact=True)
@@ -705,6 +995,16 @@ class GeodatalabApp(App):
                             yield Button("Remove", id="d-rm", compact=True)
                             yield Button("Toggle read-only", id="d-toggle", compact=True)
                             yield Button("Jupyter opens here", id="d-open", compact=True)
+                with TabPane("History", id="tab-history"), VerticalScroll(id="history"):
+                    yield Static(id="h-hint", classes="hint")
+                    with Horizontal(id="h-add"):
+                        yield Input(id="h-label", placeholder="note, e.g. before the QGIS update (optional)")
+                        yield Button("Snapshot now", variant="primary", id="h-take", compact=True)
+                    yield DataTable(id="h-table", cursor_type="row", zebra_stripes=True)
+                    with Horizontal(classes="buttons"):
+                        yield Button("Restore…", id="h-restore", compact=True)
+                        yield Button("Delete…", id="h-delete", compact=True)
+                    yield Static(id="h-changes")
                 with TabPane("GDL Tools", id="tab-tools"), VerticalScroll():
                     with Vertical(id="tools"):
                         yield Label("Free disk space", classes="title")
@@ -737,6 +1037,11 @@ class GeodatalabApp(App):
                     with Grid(classes="form"):
                         yield Label("Runtime")
                         yield Select([(v, k) for k, v in RUNTIMES.items()], allow_blank=False, id="g-runtime")
+                    yield Label("Notifications", classes="title")
+                    with Grid(classes="form"):
+                        yield Label("Desktop")
+                        yield Select([("Tell me when a job of over a minute ends (build, update…)", "on"),
+                                      ("Only inside gdl", "off")], allow_blank=False, id="g-notify")
                     yield Label("Look", classes="title")
                     with Grid(classes="form"):
                         yield Label("Theme")
@@ -749,6 +1054,8 @@ class GeodatalabApp(App):
     def on_mount(self) -> None:
         self.columns = self.query_one("#instances", DataTable).add_columns("Instance", "Kind", "Port", "State")
         self.query_one("#data", DataTable).add_columns("Name", "Read-only", "Path")
+        self.query_one("#pk-table", DataTable).add_columns("Package", "Version", "From", "Locked")
+        self.query_one("#h-table", DataTable).add_columns("Taken", "Profile", "Packages", "Note")
         self.query_one("#instances", DataTable).focus()
         self.show_instance()
         self.refresh_states()
@@ -761,6 +1068,7 @@ class GeodatalabApp(App):
         tools = self.query_one("#tabs #--content-tab-tab-tools")
         tools.parent.mount(Static(classes="tab-spacer"), before=tools)
         self.show_gdl_settings()
+        self.query_one("#do-sort", Button).label = f"↕ {self.settings.gdl.get('sort', 'name')}"
 
     # ── state ──────────────────────────────────────────────────────────────────
 
@@ -806,12 +1114,18 @@ class GeodatalabApp(App):
         self.call_from_thread(self.paint_states, rows, url, extra)
 
     def paint_states(self, rows, url, extra) -> None:
+        try:
+            table = self.query_one("#instances", DataTable)
+        except NoMatches:  # a refresh that finished while the app was closing
+            return
+        self.last_url, self.last_extra = url, extra
         self.refresh_bindings()  # instances may have appeared/disappeared
-        table = self.query_one("#instances", DataTable)
         colours = {"healthy": "green", "running": "green", "starting": "yellow", "stopped": "red", "app open": "green",
                    "open": "green", "closed": "dim"}
-        cells = [(r[0], r[1], r[2], Text(r[3], style=colours.get(r[3], "yellow"))) for r in rows]
-        names = [r[0] for r in rows]
+        self.last_rows = rows
+        shown = self.arrange(rows)
+        cells = [(r[0], r[1], r[2], Text(r[3], style=colours.get(r[3], "yellow"))) for r in shown]
+        names = [r[0] for r in shown]
         if names != [k.value for k in table.rows]:  # instances added/removed: rebuild
             table.clear()
             for c in cells:
@@ -822,8 +1136,8 @@ class GeodatalabApp(App):
             for c in cells:
                 for col, value in zip(self.columns[1:], c[1:]):
                     table.update_cell(c[0], col, value)
-        empty = self.current not in names
-        for b in ("start", "stop", "restart", "open", "copy", "export"):  # nothing to act on yet
+        empty = self.current not in [r[0] for r in rows]
+        for b in ("start", "stop", "restart", "open", "copy", "export", "rename", "duplicate"):  # nothing to act on yet
             self.query_one(f"#do-{b}").display = not empty
         apps = [] if empty else instance_apps(self.inst)
         self.query_one("#app-buttons").display = bool(apps)
@@ -838,7 +1152,7 @@ class GeodatalabApp(App):
         if empty:
             self.query_one("#overview", Static).update(Text.assemble(
                 ("Welcome to geodatalab", "bold"), "\n\nNo instances yet. Press ", ("n", "bold"),
-                " (or New instance below) and pick what you want to do:\n",
+                " (or + New beside Instances) and pick what you want to do:\n",
                 "  • work with data: forestry, remote sensing, climate, cartography, … or just Python\n",
                 "  • run a service, such as a PostGIS database\n",
                 "  • bring an environment from a recipe file"))
@@ -850,24 +1164,164 @@ class GeodatalabApp(App):
             local, internal = (url.split("\n") + [""])[:2]
             lines = [Text.assemble((i.name, "bold"), f"   {i.template} · {i.image} · port {i.port}"),
                      Text.assemble("State:      ", (state, colours.get(state, "yellow"))),
-                     Text.assemble("This machine: ", (local, "bold"), "   (pixi workbenches, GUI apps)"),
-                     Text.assemble("Containers:   ", (internal, "bold"), "   (container workbenches)"),
-                     Text(f"In notebooks: os.environ['GDL_SERVICE_{i.name.upper().replace('-', '_')}']")]
+                     Text.assemble("This machine: ", copyable(local, style="bold"), "   (pixi workbenches, GUI apps)"),
+                     Text.assemble("Containers:   ", copyable(internal, style="bold"), "   (container workbenches)"),
+                     Text.assemble("In notebooks: ",
+                                   copyable(f"os.environ['GDL_SERVICE_{i.name.upper().replace('-', '_')}']")),
+                     Text.assemble("Data:         ", copyable(i.storage) if i.storage
+                                   else f"volume {i.container_name}-data (deleted with the instance)")]
         elif i.frontend == "none" and instance_apps(i):  # a GUI app: no server, port or URL
             lines = [Text.assemble((i.name, "bold"), f"   {i.backend} · {i.profile} · GUI app"),
                      Text.assemble("State:      ", (state, colours.get(state, "yellow")),
                                    "   (Open it with a — installs it first if needed)" if state == "closed" else ""),
-                     Text.assemble("Workspace:  ", i.workspace or ("not set", "red"))]
+                     Text.assemble("Workspace:  ", copyable(i.workspace) if i.workspace else ("not set", "red"))]
         else:
             lines = [Text.assemble((i.name, "bold"), f"   {i.backend} · {i.profile} · {i.frontend}"
                                    + (f" · port {i.port}" if i.needs_port else "")),
                      Text.assemble("State:      ", (state, colours.get(state, "yellow"))),
-                     Text.assemble("URL:        ", (url, f"link {url}") if url else "—"),
-                     Text.assemble("Workspace:  ", i.workspace or ("not set", "red"))]
-        lines += [Text(f"Data:       {d.name} → {d.path}{'  (ro)' if d.ro else ''}") for d in i.data]
+                     Text.assemble("URL:        ", copyable(url, style=f"link {url}") if url else "—"),
+                     Text.assemble("Workspace:  ", copyable(i.workspace) if i.workspace else ("not set", "red"))]
+        lines += [Text.assemble(f"Data:       {d.name} → ", copyable(d.path), "  (ro)" if d.ro else "") for d in i.data]
+        if last := self.last_build(i):
+            lines.append(Text(f"Last build: {last['when'].replace('T', ' ')[:16]} · {last['what']} took "
+                              f"{took(last['seconds'])}", style="dim"))
         if extra:
-            lines += [Text(""), *map(Text, extra)]
+            lines += [Text(""), *map(self.status_line, extra)]
         self.query_one("#overview", Static).update(Text("\n").join(lines))
+
+    @staticmethod
+    def status_line(line: str) -> Text:
+        """A backend status line; a path in it ("Env:  own (qgis)  /path") becomes copyable."""
+        m = re.search(r"(?:^|\s)((?:/|[A-Za-z]:\\)\S.*)$", line)
+        if not m:
+            return Text(line)
+        return Text.assemble(line[:m.start(1)], copyable(m.group(1)))
+
+    SORTS = {"name": "name", "state": "state", "kind": "kind"}
+
+    def arrange(self, rows: list) -> list:
+        """The instance rows to show: filtered by the typed text, in the chosen order."""
+        text = self.query_one("#filter", Input).value.strip().lower()
+        rows = [r for r in rows if text in r[0].lower()] if text else list(rows)
+        order = self.settings.gdl.get("sort", "name")
+        key = {"state": lambda r: (r[3] not in ("running", "healthy", "open", "app open"), r[0]),
+               "kind": lambda r: (r[1], r[0])}.get(order, lambda r: (r[0] != "default", r[0]))
+        return sorted(rows, key=key)
+
+    def repaint_list(self) -> None:
+        if self.last_rows is not None:
+            self.paint_states(self.last_rows, self.last_url, self.last_extra)
+
+    @on(Button.Pressed, "#do-sort")
+    def cycle_sort(self) -> None:
+        order = list(self.SORTS)
+        now = self.settings.gdl.get("sort", "name")
+        nxt = order[(order.index(now) + 1) % len(order)] if now in order else "name"
+        self.settings.set_gdl(sort=nxt)
+        self.query_one("#do-sort", Button).label = f"↕ {nxt}"
+        self.repaint_list()
+
+    def action_filter(self) -> None:
+        f = self.query_one("#filter", Input)
+        f.add_class("on")
+        f.focus()
+
+    @on(Input.Changed, "#filter")
+    def filter_changed(self) -> None:
+        self.repaint_list()
+
+    @on(Input.Submitted, "#filter")
+    def filter_done(self) -> None:
+        self.query_one("#instances", DataTable).focus()
+
+    def on_key(self, event) -> None:
+        f = self.query_one("#filter", Input)
+        if event.key == "escape" and self.focused is f:
+            f.value = ""
+            f.remove_class("on")
+            self.query_one("#instances", DataTable).focus()
+            event.stop()
+
+    def action_help(self) -> None:
+        self.push_screen(HelpScreen())
+
+    # ── last build (per instance: when, what, how long) ────────────────────────
+
+    @staticmethod
+    def last_build(inst: Instance) -> dict | None:
+        import json
+        try:
+            return json.loads((inst.state_dir / "last-build.json").read_text())
+        except (OSError, ValueError):
+            return None
+
+    @staticmethod
+    def remember_build(inst: Instance, what: str, seconds: float) -> None:
+        import json
+        from datetime import datetime
+        inst.state_dir.mkdir(parents=True, exist_ok=True)
+        (inst.state_dir / "last-build.json").write_text(json.dumps(
+            {"when": datetime.now().isoformat(timespec="seconds"), "what": what, "seconds": round(seconds)}))
+
+    # ── copying Overview values (Overview.on_click) ────────────────────────────
+
+    def action_copy_text(self, value: str) -> None:  # the ▣ after an Overview value
+        self.copy_text(value)
+
+    def copy_text(self, value: str | None) -> None:
+        if not value:
+            return
+        if native_copy(value):
+            self.notify(f"Copied: {value}")
+        else:  # no display (e.g. over ssh): OSC 52 reaches the local terminal if it supports it
+            self.copy_to_clipboard(value)
+            self.notify(value, title="Copied (if your terminal allows it)", timeout=15)
+
+    # ── rename / duplicate ─────────────────────────────────────────────────────
+
+    def action_rename(self) -> None:
+        if self.current not in self.names():
+            return
+        if self.inst.is_service:
+            self.notify("Services can't be renamed: their data volume is named after them.", severity="warning")
+            return
+        old = self.current
+        self.push_screen(Ask(f"Rename '{old}' to (lowercase letters, digits, -):", field="new name", value=old),
+                         lambda new: new and new != old and self.op(f"Rename to {new}", "rename_instance", new=new))
+
+    @on(Button.Pressed, "#do-rename")
+    def _rename_button(self) -> None:
+        self.action_rename()
+
+    def action_duplicate(self) -> None:
+        if self.current not in self.names():
+            return
+        src = self.current
+        taken = set(self.names())
+        n = 2
+        while f"{src}-{n}" in taken:
+            n += 1
+
+        def make(new: str | None) -> None:
+            if not new:
+                return
+            from .manage import duplicate
+            try:
+                own = duplicate(self.settings, src, new)
+            except GdlError as e:
+                self.notify(str(e), severity="error")
+                return
+            self.current = new
+            self.show_instance()
+            self.refresh_states()
+            self.notify(f"'{new}' is a copy of '{src}'" + (f" on port {self.inst.port}" if self.inst.needs_port else "")
+                        + (". Build it (b) to install its env." if own else "."))
+        self.push_screen(Ask(f"Name of the copy of '{src}' (same settings and packages, its own port):",
+                             field="name", value=f"{src}-{n}"), make)
+
+    @on(Button.Pressed, "#do-duplicate")
+    def _duplicate_button(self) -> None:
+        self.action_duplicate()
 
     # ── monitor ────────────────────────────────────────────────────────────────
 
@@ -879,6 +1333,8 @@ class GeodatalabApp(App):
     def tab_changed(self, event: TabbedContent.TabActivated) -> None:
         if event.pane.id == "tab-monitor":
             self.tick_monitor()
+        elif event.pane.id == "tab-history":
+            self.show_history()
         self.follow_logs()  # starts on the Logs tab, stops when leaving it
 
     @work(thread=True, exclusive=True, group="monitor")
@@ -972,13 +1428,16 @@ class GeodatalabApp(App):
             w.display = not i.is_service
         for w in self.query(".svc"):
             w.display = i.is_service
+        prof = self.query_one("#f-profile", Select)  # a recipe may bring a profile this checkout lacks
+        prof.set_options(options(PROFILES) + ([(f"{i.profile}  —  from a recipe (not in this geodatalab)", i.profile)]
+                                              if i.profile not in PROFILES else []))
         for key in ("backend", "profile", "app_profile"):
             self.query_one(f"#f-{key}", Select).value = getattr(i, key)
         for w in self.query(".app"):
             w.display = bool(instance_apps(i))
         self.container_fields(i.backend if not i.is_service else "container")
         self.frontend_choices(i.profile, i.frontend)
-        for key in ("port", "workspace", "open", "image_tag", "image", "shm_size", "memory", "memory_reserve", "cpus"):
+        for key in ("port", "workspace", "open", "image_tag", "image", "storage", "shm_size", "memory", "memory_reserve", "cpus"):
             self.query_one(f"#f-{key}", Input).value = str(getattr(i, key))
         self.query_one("#f-env", Input).value = "; ".join(f"{k}={v}" for k, v in i.env.items())
         self.query_one("#limits", Collapsible).collapsed = not any(getattr(i, k) for k in (*LIMIT_KEYS, "shm_size"))
@@ -988,6 +1447,7 @@ class GeodatalabApp(App):
             table.add_row(d.name, "yes" if d.ro else "", d.path, key=d.name)
         self.query_one("#c-data", Collapsible).title = f"Data folders ({len(i.data)})" if i.data else "Data folders"
         self.show_packages(i)
+        self.show_history()
 
     def show_packages(self, i: Instance) -> None:
         self.query_one("#c-pkgs").display = not i.is_service and i.backend == "pixi"
@@ -995,11 +1455,123 @@ class GeodatalabApp(App):
             return
         picked, extras = packages.current(i)
         sl = self.query_one("#pk-bundles", SelectionList)
+        self.pk_sel = set(picked)
         sl.clear_options()
         sl.add_options([(f"{b:12} {packages.describe(b)}", b, b in picked) for b in packages.bundles()])
-        self.query_one("#pk-extras", Input).value = " ".join(extras)
+        self.extras, self.extras_applied, self.extras_removed = list(extras), list(extras), []
+        for w in ("#pk-name", "#pk-version"):
+            self.query_one(w, Input).value = ""
+        lock = Pixi.own_project(i) / "pixi.lock"
+        self.locked = snapshots.versions(lock.read_text(encoding="utf-8"), host_platform()) \
+            if extras and lock.exists() else {}
+        self.paint_extras()
         own = picked != list(profile_info(i.profile).get("bundles", [])) or extras
         self.query_one("#c-pkgs", Collapsible).title = "Packages (own mix)" if own else "Packages"
+
+    def paint_extras(self) -> None:
+        table = self.query_one("#pk-table", DataTable)
+        table.clear()
+        for spec in self.extras:
+            name, version, pypi = packages.split_spec(spec)
+            state = self.locked.get(name.lower(), "—") if spec in self.extras_applied else Text("new: Apply", style="green")
+            table.add_row(name, version or "any", "PyPI" if pypi else "conda-forge", state, key=spec)
+        for spec in self.extras_removed:  # struck through until Apply; Remove on it again = undo
+            name, version, pypi = packages.split_spec(spec)
+            gone = "strike dim"
+            table.add_row(Text(name, style=gone), Text(version or "any", style=gone),
+                          Text("PyPI" if pypi else "conda-forge", style=gone),
+                          Text("removed: Apply", style="red"), key=f"rm:{spec}")
+        table.display = bool(self.extras or self.extras_removed)
+        self.query_one("#pk-row-actions").display = table.display
+        self.pk_row_label()
+        self.paint_pending()
+
+    @on(DataTable.RowHighlighted, "#pk-table")
+    def pk_row_label(self) -> None:
+        table = self.query_one("#pk-table", DataTable)
+        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value if table.row_count else ""
+        self.query_one("#pk-rm", Button).label = "Undo remove" if str(key).startswith("rm:") else "Remove"
+
+    @on(SelectionList.SelectedChanged, "#pk-bundles")
+    def pk_bundles_changed(self) -> None:
+        """Ticking a bundle ticks what it needs; unticking one unticks what needs it."""
+        if self.current not in self.names() or self.inst.is_service or self.inst.backend != "pixi":
+            return
+        sl = self.query_one("#pk-bundles", SelectionList)
+        now = set(sl.selected)
+        added, removed = now - self.pk_sel, self.pk_sel - now
+        on_ = [n for b in sorted(added) for n in packages.with_needs([b]) if n not in now]
+        off = [d for b in sorted(removed) for d in packages.needed_by(b, sorted(now))]
+        on_, off = list(dict.fromkeys(on_)), list(dict.fromkeys(off))
+        for b in on_:
+            sl.select(b)
+        for b in off:
+            sl.deselect(b)
+        self.pk_sel = (now | set(on_)) - set(off)
+        if on_:
+            self.notify(f"Also ticked {', '.join(on_)}: {', '.join(sorted(added))} needs it.")
+        if off:
+            self.notify(f"Also unticked {', '.join(off)}: it needs {', '.join(sorted(removed))}.")
+        self.paint_pending()
+
+    def paint_pending(self) -> None:
+        if self.current not in self.names() or self.inst.is_service or self.inst.backend != "pixi":
+            return
+        change = packages.diff(self.inst, list(self.query_one("#pk-bundles", SelectionList).selected), self.extras)
+        note = self.query_one("#pk-pending", Static)
+        note.display = bool(change)
+        note.update(Text(f"Not applied yet: {change.removeprefix(' · ')}"))
+
+    @on(Button.Pressed, "#pk-add-btn")
+    @on(Input.Submitted, "#pk-name")
+    @on(Input.Submitted, "#pk-version")
+    def pk_add(self) -> None:
+        name, version = self.query_one("#pk-name", Input), self.query_one("#pk-version", Input)
+        words = packages.parse_extras(name.value)
+        if not words:
+            return
+        if version.value.strip() and len(words) > 1:
+            self.notify("A version goes with one package: add them one at a time.", severity="error")
+            return
+        pypi = self.query_one("#pk-source", Select).value == "pypi"
+        for word in words:
+            n, v, p = packages.split_spec(word)  # 'pyproj>=3.7' or 'pypi:x' typed in the name field
+            spec = packages.make_spec(n, version.value.strip() or v, pypi or p)
+            n, _, p = packages.split_spec(spec)
+            # the same package again replaces its row
+            self.extras = [x for x in self.extras if packages.split_spec(x)[::2] != (n, p)] + [spec]
+            self.extras_removed = [x for x in self.extras_removed if packages.split_spec(x)[::2] != (n, p)]
+        name.value = version.value = ""
+        self.paint_extras()
+
+    @on(Button.Pressed, "#pk-search")
+    def pk_search(self) -> None:
+        name = self.query_one("#pk-name", Input)
+
+        def chosen(found: str | None) -> None:
+            if found:
+                name.value = found
+                self.query_one("#pk-source", Select).value = "conda"
+                self.query_one("#pk-version", Input).focus()
+        self.push_screen(SearchDialog(packages.split_spec(name.value.strip())[0] if name.value.strip() else ""),
+                         chosen)
+
+    @on(Button.Pressed, "#pk-rm")
+    def pk_rm(self) -> None:
+        table = self.query_one("#pk-table", DataTable)
+        if table.row_count:
+            key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
+            row = table.cursor_row
+            if key.startswith("rm:"):  # undo
+                self.extras_removed.remove(key[3:])
+                self.extras.append(key[3:])
+            else:
+                self.extras = [x for x in self.extras if x != key]
+                if key in self.extras_applied:  # only what Apply would really drop stays visible
+                    self.extras_removed.append(key)
+            self.paint_extras()
+            if table.row_count:
+                table.move_cursor(row=min(row, table.row_count - 1))
 
     def apply_packages(self, picked: list[str], extras: list[str]) -> None:
         i = self.inst
@@ -1014,7 +1586,7 @@ class GeodatalabApp(App):
     @on(Button.Pressed, "#pk-apply")
     def _pk_apply(self) -> None:
         self.apply_packages(list(self.query_one("#pk-bundles", SelectionList).selected),
-                            packages.parse_extras(self.query_one("#pk-extras", Input).value))
+                            list(self.extras))
 
     @on(Button.Pressed, "#pk-reset")
     def _pk_reset(self) -> None:
@@ -1030,6 +1602,106 @@ class GeodatalabApp(App):
             self.refresh_states()
             self.tick_monitor()
 
+    # ── history (snapshots) ────────────────────────────────────────────────────
+
+    def show_history(self) -> None:
+        table = self.query_one("#h-table", DataTable)
+        table.clear()
+        self.snaps, self.now_versions = {}, None
+        i = self.inst if self.current in self.names() else None
+        usable = bool(i) and not i.is_service
+        hint = ("Keep this instance's environment as it is now and go back to it later. Only the "
+                + ("packages" if i.backend == "pixi" else "image (its own tag, sharing layers: next to no space)")
+                + ": workspace and data folders are not part of it.") if usable else \
+            "Services have no environment to snapshot (their data is in a volume)."
+        self.query_one("#h-hint", Static).update(Text(hint))
+        if usable:
+            for s in snapshots.listing(i):
+                self.snaps[s.id] = s
+                table.add_row(s.when, s.recipe.settings.get("profile", "?"),
+                              "image" if s.recipe.image else str(len(snapshots.versions(s.recipe.lock, host_platform()))),
+                              s.recipe.label, key=s.id)
+        table.display = bool(self.snaps)
+        self.query_one("#h-take", Button).disabled = not usable
+        self.query_one("#h-label", Input).disabled = not usable
+        for b in ("#h-restore", "#h-delete"):
+            self.query_one(b, Button).disabled = not self.snaps
+        self.paint_changes()
+
+    def selected_snapshot(self):
+        table = self.query_one("#h-table", DataTable)
+        if not table.row_count:
+            return None
+        return self.snaps.get(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+
+    @on(DataTable.RowHighlighted, "#h-table")
+    def paint_changes(self) -> None:
+        """What restoring the highlighted snapshot would change (worked out only while
+        the tab is open: it reads pixi.lock)."""
+        note, s = self.query_one("#h-changes", Static), self.selected_snapshot()
+        if not s or self.query_one("#tabs", TabbedContent).active != "tab-history":
+            note.update("")
+            return
+        if s.recipe.image:
+            from .render import image
+            same = image(self.inst) == s.recipe.image
+            note.update(Text(f"Starts from this snapshot's image now ({s.recipe.image})." if same else
+                             f"Restoring makes '{self.inst.name}' start from {s.recipe.image}, a copy of "
+                             f"geodatalab:{s.recipe.settings.get('image_tag') or 'latest'} as it was then.",
+                             style="bold"))
+            return
+        if self.now_versions is None:
+            self.now_versions = snapshots.current_versions(self.inst)
+        diff = snapshots.changes(self.now_versions, snapshots.versions(s.recipe.lock, host_platform()))
+        lines = [Text("Same packages as now." if not diff else f"Restoring changes {len(diff)} package(s):",
+                      style="bold")]
+        lines += [Text(x, style={"+": "green", "-": "red"}.get(x[0], "")) for x in diff[:200]]
+        if len(diff) > 200:
+            lines.append(Text(f"… and {len(diff) - 200} more", style="dim"))
+        if s.recipe.pip:
+            lines.append(Text(f"Added with pip back then, not restored: {', '.join(s.recipe.pip)}", style="yellow"))
+        note.update(Text("\n").join(lines))
+
+    @on(Button.Pressed, "#h-take")
+    @on(Input.Submitted, "#h-label")
+    def snapshot_take(self) -> None:
+        if self.busy:
+            self.notify(f"Still busy: {self.busy}. Wait for it to finish (GDL Activity).", severity="warning")
+            return
+        label = self.query_one("#h-label", Input)
+        try:
+            s = snapshots.take(self.settings, self.inst, label.value)
+        except (GdlError, OSError) as e:
+            self.notify(str(e), severity="error")
+            return
+        label.value = ""
+        self.show_history()
+        self.notify(f"Snapshot of '{self.inst.name}' taken.")
+        if s.recipe.pip:
+            self.notify(f"Not in it, added with pip: {', '.join(s.recipe.pip)}", severity="warning", timeout=10)
+
+    @on(Button.Pressed, "#h-restore")
+    def snapshot_restore(self) -> None:
+        if s := self.selected_snapshot():
+            what = "switch it to that image" if s.recipe.image else "rebuild its env"
+            self.push_screen(Ask(f"Restore '{self.inst.name}' to the snapshot of {s.when} and {what}? "
+                                 "Snapshot the current one first if you want it back."),
+                             lambda ok: ok and self.op(f"Restore {s.when}", "restore_snapshot", id=s.id))
+
+    @on(Button.Pressed, "#h-delete")
+    def snapshot_delete(self) -> None:
+        if s := self.selected_snapshot():
+            inst = self.inst
+
+            def done(ok) -> None:
+                if ok:
+                    try:
+                        snapshots.delete(inst, s.id, self.settings)
+                    except GdlError as e:
+                        self.notify(str(e), severity="error")
+                    self.show_history()
+            self.push_screen(Ask(f"Delete the snapshot of {s.when}?"), done)
+
     # ── operations (run in a worker, output to the Log tab) ────────────────────
 
     def say(self, msg: str, style: str = "") -> None:
@@ -1042,6 +1714,8 @@ class GeodatalabApp(App):
             self.notify(f"Still busy: {self.busy}. Wait for it to finish (GDL Activity).", severity="warning")
             return
         self.busy = f"{title} [{self.current}]"
+        last = self.last_build(self.inst) if method in BUILD_OPS else None
+        self.op_hint = f"   (last build took {took(last['seconds'])})" if last else ""
         self._op(title, method, **kwargs)
 
     @work(thread=True, group="op")
@@ -1062,23 +1736,44 @@ class GeodatalabApp(App):
             return
         bar.update(total=total or None, progress=done)
         unit = f"  {done}/{total} packages" if "Installing" in what and total else ""
-        self.query_one("#progress-what", Static).update(Text(f"{what}{unit}", style="bold"))
+        self.query_one("#progress-what", Static).update(Text.assemble((f"{what}{unit}", "bold"), (self.op_hint, "dim")))
 
     def _op_body(self, title: str, method: str, **kwargs) -> None:
         self.call_from_thread(setattr, self.query_one("#tabs", TabbedContent), "active", "tab-activity")
         self.call_from_thread(self.say, f"▶ {title}  [{self.current}]", "bold cyan")
+        import time
+        started, name = time.monotonic(), self.current
         try:
             out = lambda line: self.call_from_thread(self.say, line)  # noqa: E731
-            if method == "apply_packages":
+            if method == "rename_instance":
+                from .manage import rename
+                rename(self.settings, self.current, kwargs["new"], out)
+                self.current = name = kwargs["new"]
+            elif method == "apply_packages":
                 packages.apply(self.settings, self.inst, out=out, **kwargs)
+            elif method == "restore_snapshot":
+                snapshots.restore(self.settings, self.inst, out=out, **kwargs)
             else:
                 getattr(self.backend(), method)(out, **kwargs)
-            self.call_from_thread(self.say, f"✔ {title} done", "bold green")
+            seconds = time.monotonic() - started
+            if method in BUILD_OPS:
+                self.remember_build(self.settings.get(name), title, seconds)
+            self.call_from_thread(self.say, f"✔ {title} done  ({took(seconds)})", "bold green")
+            self.call_from_thread(self.job_ended, f"{title} done", name, seconds, False)
         except GdlError as e:
             self.call_from_thread(self.say, str(e), "bold red")
             self.call_from_thread(self.notify, str(e).splitlines()[0], severity="error")
+            self.call_from_thread(self.job_ended, f"{title} failed", name, time.monotonic() - started, True)
         self.call_from_thread(self.show_instance)
         self.call_from_thread(self.refresh_states)
+
+    def job_ended(self, what: str, name: str, seconds: float, failed: bool) -> None:
+        """Tell about a finished job when it may have gone unseen: on another tab (in gdl),
+        and after a long one on the desktop too (GDL Settings → Notifications)."""
+        if not failed and self.query_one("#tabs", TabbedContent).active != "tab-activity":
+            self.notify(f"✔ {what} [{name}]", timeout=6)
+        if seconds >= 60 and self.settings.gdl.get("notify", "on") == "on":
+            desktop_notify(f"geodatalab: {name}", f"{what} ({took(seconds)})")
 
     def action_start(self) -> None:
         if not self.refuse_unsaved("Start"):
@@ -1325,6 +2020,9 @@ class GeodatalabApp(App):
                     inst = import_recipe(self.settings, answer["recipe"], name, answer["workspace"],
                                          answer["data"])
                     self.current = inst.name
+                    from .recipe import profile_note
+                    if note := profile_note(answer["recipe"].settings.get("profile", "")):
+                        self.notify(note, severity="warning", timeout=15)
                     self.notify(f"Created '{name}' from the recipe" + (f" on port {inst.port}." if inst.needs_port else ".")
                                 + (" Building its env …" if answer.get("build", True) else " Build it with b."))
                     self.show_instance()
@@ -1332,7 +2030,8 @@ class GeodatalabApp(App):
                     if answer.get("build", True):
                         self.action_build()
                     return
-                inst = self.settings.new_instance(name, answer["template"], answer["variant"])
+                inst = self.settings.new_instance(name, answer["template"], answer["variant"],
+                                                  answer.get("version", ""), answer.get("storage", ""))
                 if not inst.is_service:
                     inst = self.settings.update(inst, backend=answer["backend"], profile=answer["profile"],
                                                 frontend=answer.get("frontend") or default_frontend(answer["profile"]),
@@ -1390,7 +2089,9 @@ class GeodatalabApp(App):
         i = self.inst
         common = ("shm_size", "memory", "memory_reserve", "cpus")
         if i.is_service:
-            values = {k: self.query_one(f"#f-{k}", Input).value.strip() for k in ("image", *common)}
+            values = {k: self.query_one(f"#f-{k}", Input).value.strip() for k in ("image", "storage", *common)}
+            if values["storage"]:
+                values["storage"] = str(Path(values["storage"]).expanduser())
             env = {}
             for pair in self.query_one("#f-env", Input).value.split(";"):
                 k, sep, v = pair.strip().partition("=")
@@ -1450,6 +2151,7 @@ class GeodatalabApp(App):
         self.query_one("#g-folder", Input).value = loc if loc not in ("", "cache") else ""
         self.query_one("#g-runtime", Select).value = self.settings.gdl.get("runtime", "")
         self.query_one("#g-theme", Select).value = self.theme
+        self.query_one("#g-notify", Select).value = self.settings.gdl.get("notify", "on")
         self.gdl_folder_visibility()
         self.gdl_where()
 
@@ -1528,7 +2230,7 @@ class GeodatalabApp(App):
             self.query_one("#tabs", TabbedContent).active = "tab-activity"
         if runtime != self.settings.gdl.get("runtime", ""):
             reset_runtime()
-        self.settings.set_gdl(runtime=runtime, theme=theme)
+        self.settings.set_gdl(runtime=runtime, theme=theme, notify=self.query_one("#g-notify", Select).value)
         self.theme = theme
         self.show_gdl_settings()
         self.refresh_states()

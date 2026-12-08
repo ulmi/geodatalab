@@ -22,6 +22,7 @@
 #   check_cli  commands tests/smoke.py runs with --version
 #   pixi_missing   why this bundle's checks are expected to fail on pixi
 #   container_missing   why the image can't have this bundle yet (container build refuses)
+#   needs   bundles this one needs: the picker ticks them too, a profile must list them
 #   channel  conda channel for this bundle's conda packages (e.g. QGIS LTR's label),
 #           added to the env's channels
 #   app     a GUI app the bundle provides (pixi env only); linux_env = variables it gets
@@ -145,7 +146,8 @@ conda = ["r-base", "r-irkernel"]
 system = ["r"]
 
 [bundle.rpy2]
-description = "rpy2: R from Python (needs r)"
+description = "rpy2: R from Python"
+needs = ["r"]
 pip = ["rpy2"]
 check = ["rpy2"]
 
@@ -175,7 +177,8 @@ pip = ["pystac-client", "odc-stac", "spyndex"]
 check = ["pystac_client", "odc.stac", "spyndex"]
 
 [bundle.lidr]
-description = "R forestry lidar: lidR, lasR, terra, RStoolbox, ForestTools, rGEDI, rgeomorphon (needs r)"
+description = "R forestry lidar: lidR, lasR, terra, RStoolbox, ForestTools, rGEDI, rgeomorphon"
+needs = ["r"]
 conda = ["r-lidr", "r-lasr", "r-terra", "r-rstoolbox",
          # dependencies of the CRAN-only packages, so only they get built from source
          "r-imager", "r-matrix", "r-hdf5r", "r-bit64", "r-curl", "r-data.table", "r-fs", "r-getpass",
@@ -216,7 +219,8 @@ system = ["apt:chafa"]
 check = ["visidata", "viewinline"]
 
 [bundle.duckdb]
-description = "DuckDB CLI + extensions that work offline: spatial, pdal (point clouds), raster (needs db)"
+description = "DuckDB CLI + extensions that work offline: spatial, pdal (point clouds), raster"
+needs = ["db"]
 conda = ["duckdb-cli"]
 system = ["duckdb"]   # image: the release binary at the venv's duckdb version (one extension folder)
 duckdb = ["spatial", "pdal FROM community", "raster FROM community"]

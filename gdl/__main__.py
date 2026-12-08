@@ -1,10 +1,18 @@
 """geodatalab manager.   pixi run gdl  → TUI.   pixi run gdl <command>  → scripting.
 
     start | stop | restart | status | url | open | logs | shell | update
-    build [--profile P] [--no-cache]   lock [PROFILE ...]   clean [--images]
+    build [--profile P] [--no-cache]   clean [--images]
+    lock              re-solve this instance's env to the latest versions (only this instance)
+    lock PROFILE ...  re-solve those profiles in the checkout's pixi.lock / image locks
+                      (the versions new instances start from)
     render   (regenerate .gdl/<instance>/compose.data.yml, used by .devcontainer)
     export [FILE] [--label TEXT]          the instance's env as a recipe (default ~/<instance>.gdlenv.toml)
     import FILE [--name N] [--workspace DIR] [--data NAME=PATH ...]   a new instance from a recipe
+    rename NEW        give the instance another name (stopped workbenches)
+    duplicate NEW     a new instance with the same settings and packages
+    search TERM       find conda-forge packages (part of a name, or a pattern: geo*)
+    snapshot [--label TEXT]   keep the env as it is now (pixi); history lists the snapshots
+    restore ID [--no-build]   go back to a snapshot
     app [LABEL]       open the instance's GUI app (installs its env the first time)
     menu [--remove]   add the GUI app to the desktop's app menu (Linux), or take it out
     packages [--bundles=LIST] [--extras=SPECS] [--reset] [--no-build]   pixi: the bundles + extra
@@ -26,7 +34,8 @@ from .config import PROFILES, GdlError, Settings, migrate_legacy
 from .render import service_urls, write_fragment
 
 COMMANDS = ["start", "stop", "restart", "status", "url", "open", "logs", "shell",
-            "update", "build", "lock", "clean", "render", "export", "import", "packages", "app", "menu"]
+            "update", "build", "lock", "clean", "render", "export", "import", "packages", "app", "menu",
+            "snapshot", "history", "restore", "search", "rename", "duplicate"]
 
 
 def say(msg: str, color: str = "32") -> None:
@@ -43,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--profile", choices=list(PROFILES))
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--images", action="store_true", help="clean: also remove all geodatalab images")
-    ap.add_argument("--label", default="", help="export: a note stored in the recipe")
+    ap.add_argument("--label", default="", help="export, snapshot: a note stored with it")
     ap.add_argument("--name", help="import: instance name (default: the recipe's)")
     ap.add_argument("--workspace", help="import: workspace folder (default ~/geodatalab)")
     ap.add_argument("--data", action="append", default=[], metavar="NAME=PATH",
@@ -51,7 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bundles", help="packages: all bundles (a,b) or changes (+a,-b)")
     ap.add_argument("--extras", help="packages: extra packages, space-separated ('' = none)")
     ap.add_argument("--reset", action="store_true", help="packages: back to the profile's bundles")
-    ap.add_argument("--no-build", action="store_true", help="packages: solve only, build later")
+    ap.add_argument("--no-build", action="store_true", help="packages, restore: change the env files only, build later")
     ap.add_argument("--remove", action="store_true", help="menu: take the entry out of the app menu")
     a = ap.parse_args(argv)
 
@@ -88,6 +97,17 @@ def pick_instance(settings: Settings, wanted: str | None) -> str:
 def run(a: argparse.Namespace) -> int:
     from .backends import Container, backend_for
     settings = Settings()
+    if a.command == "search":  # needs no instance
+        from .packages import search
+        if not a.args:
+            raise GdlError("Usage: gdl search TERM")
+        found = search(" ".join(a.args))
+        for name, version, subdir in found[:100]:
+            print(f"{name:32} {version:14} {subdir}")
+        say(f"{len(found)} found" + (" (first 100 shown)" if len(found) > 100 else "") if found else "Nothing found.")
+        return 0 if found else 1
+    if a.command == "import":  # makes an instance: needs none picked
+        return import_cmd(settings, a)
     inst = settings.get(pick_instance(settings, a.instance))
     if a.command == "render":  # also used by .devcontainer's initializeCommand
         say(f"Rendered {write_fragment(inst, service_urls(settings, internal=True))}")
@@ -96,8 +116,6 @@ def run(a: argparse.Namespace) -> int:
         except GdlError:
             pass  # no container runtime here
         return 0
-    if a.command == "import":
-        return import_cmd(settings, a)
     if not settings.exists:
         raise GdlError("No geodatalab.toml yet. Run `pixi run gdl` to set up, "
                        "or copy geodatalab.example.toml.")
@@ -154,7 +172,7 @@ def run(a: argparse.Namespace) -> int:
         case "build":
             be.build(out, profile=a.profile, no_cache=a.no_cache)
         case "lock":
-            be.lock(out, a.args or [inst.profile])
+            be.lock(out, a.args or None, repo=bool(a.args))
         case "update":
             be.update(out)
         case "export":
@@ -162,6 +180,29 @@ def run(a: argparse.Namespace) -> int:
             from .recipe import export_recipe
             path = export_recipe(inst, Path(a.args[0]) if a.args else Path.home(), a.label)
             say(f"Exported the env of '{inst.name}' to {path}")
+        case "rename" | "duplicate":
+            from . import manage
+            if not a.args:
+                raise GdlError(f"Usage: gdl -i NAME {a.command} NEW")
+            if a.command == "rename":
+                manage.rename(settings, inst.name, a.args[0], out)
+            elif manage.duplicate(settings, inst.name, a.args[0]):
+                say(f"'{a.args[0]}' is a copy of '{inst.name}'. Build it: pixi run gdl -i {a.args[0]} build")
+            else:
+                say(f"'{a.args[0]}' is a copy of '{inst.name}'.")
+        case "snapshot":
+            from . import snapshots
+            snap = snapshots.take(settings, inst, a.label)
+            say(f"Snapshot {snap.id} of '{inst.name}' taken.")
+        case "history":
+            from . import snapshots
+            for s in snapshots.listing(inst):
+                print(f"{s.id}  {s.recipe.settings.get('profile', '?'):14} {s.recipe.label}")
+        case "restore":
+            from . import snapshots
+            if not a.args:
+                raise GdlError("Usage: gdl restore ID   (ids: gdl history)")
+            snapshots.restore(settings, inst, a.args[0], out, build=not a.no_build)
         case "packages":
             return packages_cmd(settings, inst, a)
         case "app":
@@ -218,6 +259,9 @@ def import_cmd(settings: Settings, a: argparse.Namespace) -> int:
     name = a.name or r.name
     inst = import_recipe(settings, r, name, a.workspace or str(Path.home() / "geodatalab"), paths)
     say(f"Created '{name}' from the recipe ({r.summary()}).")
+    from .recipe import profile_note
+    if note := profile_note(r.settings.get("profile", "")):
+        say(note, "33")
     for d in r.data:
         if d["name"] not in paths:
             say(f"Data folder '{d['name']}' skipped (no --data {d['name']}=PATH); add it later in the Data tab.", "33")

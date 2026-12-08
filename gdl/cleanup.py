@@ -72,17 +72,24 @@ def instance_files(settings: Settings, inst: Instance) -> tuple[list[Item], list
     """(what deleting `inst` removes besides its settings, what is kept because
     another instance shares it)."""
     items, kept = [], []
-    items.append(Item("Generated state", f"{inst.state_dir} (logs, links, compose files)",
+    items.append(Item("Generated state", f"{inst.state_dir} (logs, links, compose files, snapshots)",
                       du(inst.state_dir) if inst.state_dir.exists() else 0, lambda out: None))
     be = backend_for(settings, inst)
     if inst.backend == "container" and not _runtime():
         pass  # no Podman/Docker here: there is no container, image or volume to remove
+    elif inst.is_service and inst.storage:  # its data is in a folder of yours: that stays
+        items.append(Item("Container", inst.container_name, None, lambda out: be.clean(out)))
+        kept.append(f"database folder {inst.storage} (yours: point a new instance at it to use it again)")
     elif inst.is_service:
         vol = f"{inst.container_name}-data"
         items.append(Item("Container and data volume", f"{vol} — all data stored in this service",
                           None, lambda out: be.clean(out), warn=True))
     elif inst.backend == "container":
+        from .snapshots import images
         rt, ref = _runtime(), image(inst)
+        if snaps := [s for s in images(inst) if s != ref]:
+            items.append(Item(f"Snapshot images ({len(snaps)})", ", ".join(snaps), None,
+                              lambda out, snaps=snaps: [run([rt, "rmi", s], out) for s in snaps]))
         users = [i.name for i in _workbenches(settings, "container", inst.name) if image(i) == ref]
         if users:
             kept.append(f"image {ref} (used by {', '.join(users)})")
@@ -209,7 +216,9 @@ def reclaimable(settings: Settings) -> list[Item]:
 
     rt = _runtime()
     if rt:
+        from .snapshots import images
         used_imgs = {image(i) for i in insts if i.backend == "container" or i.is_service}
+        used_imgs |= {ref for i in insts for ref in images(i)}  # kept by snapshots: History deletes them
         for line in capture([rt, "images", "--filter", "reference=geodatalab",
                              "--format", "{{.Repository}}:{{.Tag}}|{{.Size}}"]).splitlines():
             ref, _, size = line.partition("|")

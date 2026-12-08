@@ -137,7 +137,10 @@ def service_fragment(inst: Instance) -> str:
     from .templates import get
     t = get(inst.template)
     env = {"GDL_INSTANCE": inst.name, **inst.env}
-    mounts = [("volume", "data", t.volume, False)] if t.volume else []
+    target = t.volume_for(inst.image)
+    own = bool(inst.storage) and bool(target)  # a folder of yours, else a named volume
+    mounts = [("bind", str(Path(inst.storage).expanduser() / "data"), target, False)] if own else \
+        [("volume", "data", target, False)] if target else []
     mounts += [("bind", d.path, f"{CONTAINER_ROOT}/data/{d.name}", d.ro) for d in inst.data]
     out = [h.format(name=inst.name) for h in _HEADER] + ["services:", f"  {inst.template}:"]
     out += _common(inst, env, mounts)
@@ -146,7 +149,7 @@ def service_fragment(inst: Instance) -> str:
     if t.health:
         out += ["    healthcheck:", f"      test: [\"CMD-SHELL\", {q(t.fill(t.health, inst.env))}]",
                 "      interval: 10s", "      timeout: 5s", "      retries: 5", "      start_period: 20s"]
-    if t.volume:
+    if target and not own:
         out += ["volumes:", "  data:", f"    name: {q(inst.container_name + '-data')}"]
     return "\n".join(out + _NETWORK) + "\n"
 

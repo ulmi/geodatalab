@@ -423,14 +423,57 @@ class TestServices(Base):
         db = self.s.new_instance("gisdb", "postgis")
         db = self.s.update(db, env={**db.env, "POSTGRES_PASSWORD": "pa$$"})
         f = render.compose_fragment(db)
-        for want in ['image: "docker.io/postgis/postgis:17-3.5"', 'container_name: "geodatalab-gisdb"',
+        for want in ['image: "docker.io/postgis/postgis:18-3.7"', 'container_name: "geodatalab-gisdb"',
                      '- "127.0.0.1:5432:5432"', 'shm_size: "1g"', 'aliases: ["gisdb"]',
                      'test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U gis -d gis"]',
-                     'name: "geodatalab-gisdb-data"', 'target: "/var/lib/postgresql/data"',
+                     'name: "geodatalab-gisdb-data"', 'target: "/var/lib/postgresql"',  # 18+: one level up
                      '- "POSTGRES_PASSWORD=pa$$$$"',  # $ escaped for compose
                      'name: "geodatalab"', "external: true"]:
             self.assertIn(want, f)
         self.assertNotIn("GDL_FRONTEND", f)
+
+    def test_versions_and_data_paths(self):
+        old = self.s.new_instance("old", "postgis", "alpine", "17-3.7")
+        self.assertEqual(old.image, "docker.io/postgis/postgis:17-3.7-alpine")
+        self.assertIn('target: "/var/lib/postgresql/data"', render.compose_fragment(old))  # up to 17: as before
+        from gdl.templates import get, image_major
+        t = get("postgis")
+        self.assertEqual((image_major(old.image), t.label("18-3.7")), (17, "PostgreSQL 18 · PostGIS 3.7"))
+        self.assertEqual(t.volume_for("docker.io/postgis/postgis:19-3.7"), "/var/lib/postgresql")
+
+    def test_database_folder(self):
+        from gdl import templates
+        folder = self.tmp / "pgdb"
+        db = self.s.new_instance("gisdb", "postgis", storage=str(folder))
+        self.assertEqual(db.storage, str(folder.resolve()))
+        f = render.compose_fragment(db)
+        self.assertIn(f'source: "{folder.resolve()}/data"', f)        # a folder of yours, no named volume
+        self.assertNotIn("geodatalab-gisdb-data", f)
+        templates.prepare_folder(db, templates.get("postgis"))       # what a start does first
+        marker = templates.read_marker(folder)
+        self.assertEqual((marker["major"], marker["env"]["POSTGRES_PASSWORD"]), (18, db.env["POSTGRES_PASSWORD"]))
+        self.assertTrue((folder / "data").is_dir())
+        self.assertEqual(oct((folder / templates.MARKER).stat().st_mode & 0o777), "0o600")
+        # the instance goes kaput: a new one pointed at the folder gets the same database and password
+        again = self.s.new_instance("gisdb2", "postgis", storage=str(folder))
+        self.assertEqual(again.env["POSTGRES_PASSWORD"], db.env["POSTGRES_PASSWORD"])
+        self.assertEqual(templates.folder_state(folder, "postgis", again.image)[0], "reuse")
+        # a major version that can't open the data: refused, in the wizard and at start
+        self.assertEqual(templates.folder_state(folder, "postgis", "docker.io/postgis/postgis:17-3.7")[0], "mismatch")
+        with self.assertRaisesRegex(GdlError, "version 18"):
+            self.s.new_instance("gisdb3", "postgis", version="17-3.7", storage=str(folder))
+        with self.assertRaisesRegex(GdlError, "can't open it"):
+            templates.prepare_folder(self.s.update(again, image="docker.io/postgis/postgis:17-3.7"),
+                                     templates.get("postgis"))
+        (self.tmp / "busy").mkdir()
+        (self.tmp / "busy" / "x").write_text("x")
+        self.assertEqual(templates.folder_state(self.tmp / "busy", "postgis", again.image)[0], "foreign")
+        # deleting keeps the folder
+        from gdl import cleanup
+        with mock.patch.object(cleanup, "_runtime", lambda: "podman"):
+            items, kept = cleanup.instance_files(self.s, self.s.get("gisdb"))
+        self.assertTrue(any("database folder" in k for k in kept))
+        self.assertFalse(any(it.warn for it in items))
 
     def test_connections(self):
         db = self.s.new_instance("gisdb", "postgis")
@@ -653,12 +696,17 @@ class TestTui(Base):
                 self.assertTrue(app.is_running)
                 self.assertFalse(self.toml.exists())
 
+                async def click(sel):  # a Button ignores clicks during its ~0.2 s press effect
+                    while app.screen.query_one(sel).has_class("-active"):
+                        await pilot.pause(0.05)
+                    await pilot.click(sel)
+                    await pilot.pause()
+
                 async def choose(option_id):  # step 1: highlight a choice, Next
                     what = app.screen.query_one("#what")
                     what.highlighted = what.get_option_index(option_id)
                     await pilot.pause()
-                    await pilot.click("#next")
-                    await pilot.pause()
+                    await click("#next")
 
                 # wizard: 1) what (lab) → 2) how (pixi, JupyterLab) → 3) name → Create
                 await pilot.click("#do-new")
@@ -668,13 +716,11 @@ class TestTui(Base):
                 self.assertEqual(app.screen.step, 2)
                 self.assertEqual(app.screen.query_one("#backend", Select).value, "pixi")
                 self.assertEqual(app.screen.query_one("#frontend", Select).value, "jupyterlab")
-                await pilot.click("#next")
-                await pilot.pause()
+                await click("#next")
                 self.assertEqual(app.screen.query_one("#name", Input).value, "lab")   # named after the choice
                 app.screen.query_one("#name", Input).value = "default"
                 app.screen.query_one("#build-now", Checkbox).value = False
-                await pilot.click("#ok")
-                await pilot.pause()
+                await click("#ok")
                 d = Settings(self.toml).get("default")
                 self.assertEqual((d.kind, d.backend, d.profile, d.frontend, d.port),
                                  ("workbench", "pixi", "lab", "jupyterlab", 8888))
@@ -686,11 +732,9 @@ class TestTui(Base):
                 await choose("profile:minimal")
                 fe = app.screen.query_one("#frontend", Select)
                 self.assertEqual(fe.value, "none")
-                await pilot.click("#next")
-                await pilot.pause()
+                await click("#next")
                 app.screen.query_one("#build-now", Checkbox).value = False
-                await pilot.click("#ok")
-                await pilot.pause()
+                await click("#ok")
                 self.assertEqual((app.current, Settings(self.toml).get("minimal").frontend), ("minimal", "none"))
 
                 # a profile pixi can't run here: pixi is refused, the container is picked by default
@@ -701,8 +745,7 @@ class TestTui(Base):
                     self.assertEqual(app.screen.query_one("#backend", Select).value, "container")
                     app.screen.query_one("#backend", Select).value = "pixi"
                     await pilot.pause()
-                    await pilot.click("#next")
-                    await pilot.pause()
+                    await click("#next")
                     self.assertEqual(app.screen.step, 2)            # refused
                     await pilot.press("escape")
                     await pilot.pause()
@@ -711,12 +754,10 @@ class TestTui(Base):
                 await pilot.press("n")
                 await pilot.pause()
                 await choose("profile:minimal")
-                await pilot.click("#next")
-                await pilot.pause()
+                await click("#next")
                 self.assertEqual(app.screen.query_one("#name", Input).value, "minimal-2")  # suggestion skips taken
                 app.screen.query_one("#name", Input).value = "minimal"
-                await pilot.click("#ok")
-                await pilot.pause()
+                await click("#ok")
                 self.assertEqual(app.screen.step, 3)
                 await pilot.press("escape")
                 await pilot.pause()
@@ -726,11 +767,9 @@ class TestTui(Base):
                 await pilot.pause()
                 await choose("service:postgis")
                 app.screen.query_one("#variant", Select).value = "alpine"
-                await pilot.click("#next")
-                await pilot.pause()
+                await click("#next")
                 app.screen.query_one("#name", Input).value = "gisdb"
-                await pilot.click("#ok")
-                await pilot.pause()
+                await click("#ok")
                 db = Settings(self.toml).get("gisdb")
                 self.assertTrue(db.is_service and db.image.endswith("-alpine"))
                 self.assertEqual(app.current, "gisdb")
@@ -773,7 +812,7 @@ class TestTui(Base):
             async with app.run_test(size=(120, 50)) as pilot:
                 await pilot.pause()
                 tabs = [t.id for t in app.query_one("#tabs", TabbedContent).query("TabPane")]
-                self.assertEqual(tabs, ["tab-overview", "tab-monitor", "tab-settings",
+                self.assertEqual(tabs, ["tab-overview", "tab-monitor", "tab-settings", "tab-history",
                                         "tab-tools", "tab-activity", "tab-gdl"])        # GDL Settings far right
                 # Monitor: notebooks open, processes and log folded; the log follows only when open
                 self.assertFalse(app.query_one("#c-kernels", Collapsible).collapsed)
@@ -1109,18 +1148,21 @@ class TestRecipe(Base):
         self.assertEqual(be.prefix(), own / ".pixi" / "envs" / "default")
         self.assertIn(str(own / "pixi.toml"), be._in_env(inst, "jupyter"))
         self.assertIn("own env", be.label())
-        # a profile change drops the own env and goes back to the shared one
+        # a profile change drops the old own env; the new profile's env is copied from pixi.lock
         s.update(inst, profile="kitchen")
         with mock.patch.object(Pixi, "_check_platform", lambda self, i: None), \
              mock.patch("gdl.backends.gen", lambda: mock.Mock(main=lambda a: 0)), \
              mock.patch("gdl.backends.run") as run, \
+             mock.patch("gdl.recipe.write_pixi_env_location"), \
              mock.patch.object(Pixi, "_post_install", lambda *a: None), \
              mock.patch.object(Pixi, "LOCK", self.tmp / "pixi.lock"):
-            (self.tmp / "pixi.lock").write_text("x")
+            (self.tmp / "pixi.lock").write_text(one_env_lock("geopandas-1.2.1-py_0.conda").replace("  default:", "  kitchen:"))
             be.build(lambda _: None)
-        self.assertFalse(own.exists())
-        self.assertEqual(be.project(), (Pixi.MANIFEST, "kitchen"))
-        self.assertIn("kitchen", run.call_args[0][0])
+        self.assertEqual((own / "profile").read_text().strip(), "kitchen")
+        self.assertIn("geopandas-1.2.1", (own / "pixi.lock").read_text())     # the same versions as pixi.lock
+        self.assertIn("  default:", (own / "pixi.lock").read_text())
+        self.assertEqual(be.project(), (own / "pixi.toml", "default"))
+        self.assertEqual(run.call_args[0][0][1], "install")
 
 
 class TestPackages(Base):
@@ -1173,6 +1215,11 @@ class TestPackages(Base):
         bundles = [b for b in packages.current(inst)[0] if b != "leafmap"] + ["db"]
         self.assertEqual(packages.diff(inst, bundles, ["qgis"]), "+db -leafmap · extras +qgis")
         self.assertEqual(packages.parse_extras(" qgis, pyproj>=3.7  pypi:x "), ["qgis", "pyproj>=3.7", "pypi:x"])
+        self.assertEqual(packages.parse_extras("pyproj>=3,<4, qgis,"), ["pyproj>=3,<4", "qgis"])
+        self.assertEqual(packages.make_spec("gdal", "3.10", False), "gdal=3.10.*")
+        self.assertEqual(packages.make_spec("gdal", "=3.10.*", False), "gdal=3.10.*")
+        self.assertEqual(packages.make_spec("gdal", "==3.10.3", False), "gdal==3.10.3")
+        self.assertEqual(packages.split_spec("pypi:x>=1"), ("x", ">=1", True))
 
     def test_apply(self):
         from gdl import packages
@@ -1198,18 +1245,60 @@ class TestPackages(Base):
                 packages.apply(s, inst, ["marimo"], ["no-such"], print, build=False)
             self.assertEqual((d / "pixi.toml").read_text(), before)               # failed solve: unchanged
             s.update(inst, frontend="marimo")
-            self.assertTrue(packages.apply(s, inst, [], [], print, build=False))   # back to the profile
-            self.assertFalse(d.exists())
+            from gdl.recipe import write_env_project
+            copy = lambda self, out, inst=None: write_env_project(self.inst, "[workspace]\n", "copy-lock")  # noqa: E731
+            with mock.patch("gdl.backends.Pixi.adopt", copy):
+                self.assertTrue(packages.apply(s, inst, [], [], print, build=False))   # back to the profile:
+            self.assertEqual((d / "pixi.lock").read_text(), "copy-lock")          # a fresh copy, still its own
+            self.assertIsNone(config.own_choice(s.get("p")))
             self.assertEqual(s.get("p").frontend, "none")                         # minimal has no marimo
         with mock.patch("gdl.backends.Pixi.is_running", lambda self: True), self.assertRaises(GdlError):
             packages.apply(s, inst, ["marimo"], [], print, build=False)
         with self.assertRaises(GdlError):
             packages.apply(s, s.update(inst, backend="container"), ["marimo"], [], print, build=False)
 
+    def test_needs(self):
+        from gdl import packages
+        self.assertEqual(packages.with_needs(["lidr", "duckdb"]), ["lidr", "duckdb", "r", "db"])
+        self.assertEqual(packages.needed_by("r", ["r", "lidr", "rpy2", "gis"]), ["lidr", "rpy2"])
+        self.assertIn("needs r", packages.describe("rpy2"))
+        for name, prof in config._PROFILE_DATA["profile"].items():   # gen_pixi refuses otherwise
+            self.assertEqual(packages.with_needs(prof["bundles"]), prof["bundles"], name)
+        _, inst = self.inst()
+        self.assertEqual(packages.diff(inst, ["rpy2"], []), "+r +rpy2")
+
+    def test_search(self):
+        from gdl import packages
+        out = ('Using channels: conda-forge\n{"noarch": [{"name": "pyprojroot", "version": "0.3.0"}],'
+               ' "linux-64": [{"name": "pyproj", "version": "3.7.2"}, {"name": "pyproj", "version": "3.10.0"},'
+               ' {"name": "xpyproj", "version": "1"}]}')
+        seen = []
+
+        def fake(argv, **kw):
+            seen.append(argv)
+            return mock.Mock(returncode=0, stdout=out, stderr="")
+        with mock.patch.object(packages.subprocess, "run", fake), mock.patch.object(packages.Pixi, "exe",
+                                                                                     staticmethod(lambda: "pixi")):
+            self.assertEqual(packages.search("PyProj", "linux-64"),
+                             [("pyproj", "3.10.0", "linux-64"), ("pyprojroot", "0.3.0", "noarch"),
+                              ("xpyproj", "1", "linux-64")])          # exact, then starts with, then contains
+            self.assertEqual(seen[-1][-1], "*pyproj*")
+            packages.search("geo*", "linux-64")
+            self.assertEqual(seen[-1][-1], "geo*")
+            self.assertEqual(packages.search("  "), [])
+        none = lambda argv, **kw: mock.Mock(returncode=1, stdout="", stderr="Error: No packages found matching")  # noqa: E731
+        bad = lambda argv, **kw: mock.Mock(returncode=1, stdout="", stderr="Error: network unreachable")  # noqa: E731
+        with mock.patch.object(packages.Pixi, "exe", staticmethod(lambda: "pixi")):
+            with mock.patch.object(packages.subprocess, "run", none):
+                self.assertEqual(packages.search("zzz", "linux-64"), [])
+            with mock.patch.object(packages.subprocess, "run", bad), self.assertRaisesRegex(GdlError, "unreachable"):
+                packages.search("zzz", "linux-64")
+
     def test_tui_panel(self):
         import asyncio
+        from gdl import packages
         from gdl.tui import Ask, GeodatalabApp
-        from textual.widgets import Collapsible, Input, SelectionList
+        from textual.widgets import Collapsible, DataTable, Input, Select, SelectionList, Static
         s, inst = self.inst("teaching")
         s.update(s.new_instance("c"), backend="container")
 
@@ -1224,17 +1313,441 @@ class TestPackages(Base):
                 self.assertEqual(sorted(sl.selected), sorted(config.profile_info("teaching")["bundles"]))
                 ran = []
                 app.op = lambda title, method, **kw: ran.append((method, kw))
-                app.query_one("#pk-extras", Input).value = "qgis"
+                name, version = app.query_one("#pk-name", Input), app.query_one("#pk-version", Input)
+                table = app.query_one("#pk-table", DataTable)
+                name.value = "qgis duckdb-cli"
+                app.pk_add()
+                name.value, version.value = "pyproj", ">=3,<4"
+                app.pk_add()
+                app.query_one("#pk-source", Select).value = "pypi"
+                name.value, version.value = "foo", "1.2"
+                app.pk_add()
+                self.assertEqual(app.extras, ["qgis", "duckdb-cli", "pyproj>=3,<4", "pypi:foo==1.2.*"])
+                self.assertEqual(table.row_count, 4)                  # one package per row
+                self.assertEqual([str(c) for c in table.get_row_at(3)], ["foo", "==1.2.*", "PyPI", "new: Apply"])
+                self.assertIn("+qgis", str(app.query_one("#pk-pending", Static).render()))
+                table.move_cursor(row=1)
+                app.pk_rm()
+                self.assertEqual(app.extras, ["qgis", "pyproj>=3,<4", "pypi:foo==1.2.*"])
                 app._pk_apply()
                 await pilot.pause()
                 self.assertIsInstance(app.screen, Ask)              # asks first
                 app.screen.dismiss(True)
                 await pilot.pause()
                 self.assertEqual(ran[0][0], "apply_packages")
-                self.assertEqual(ran[0][1]["extras"], ["qgis"])
+                self.assertEqual(ran[0][1]["extras"], ["qgis", "pyproj>=3,<4", "pypi:foo==1.2.*"])
+                # ticking a bundle ticks what it needs; unticking that unticks it again
+                sl.select("lidr")
+                await pilot.pause()
+                self.assertIn("r", sl.selected)
+                sl.deselect("r")
+                await pilot.pause()
+                self.assertNotIn("lidr", sl.selected)
+                # Search… fills the name field with the chosen package
+                from gdl.tui import SearchDialog
+                with mock.patch.object(packages, "search", lambda term: [("pyproj", "3.8.0", "linux-64")]):
+                    name.value = "pypro"
+                    app.pk_search()
+                    await pilot.pause()
+                    self.assertIsInstance(app.screen, SearchDialog)
+                    await app.screen.workers.wait_for_complete()
+                    await pilot.pause()
+                    await pilot.press("enter")
+                    await pilot.pause()
+                self.assertEqual(name.value, "pyproj")
                 app.current = "c"
                 app.show_instance()
                 self.assertFalse(panel.display)                      # containers: not yet
+        asyncio.run(go())
+
+
+def one_env_lock(*files):
+    return ("version: 7\nenvironments:\n  default:\n    channels:\n    - url: x\n    packages:\n"
+            "      linux-64:\n" + "".join(f"      - conda: https://c/linux-64/{n}\n" for n in files)
+            + "      - pypi: https://p/x/view_inline-0.5.1-py3-none-any.whl\npackages:\n"
+            + "".join(f"- conda: https://c/linux-64/{n}\n" for n in files))
+
+
+class TestSnapshots(Base):
+    def setUp(self):
+        super().setUp()
+        from gdl import backends, snapshots
+        self.snapshots = snapshots
+        for p in (mock.patch.object(snapshots, "host_platform", lambda: "linux-64"),
+                  mock.patch.object(backends.Pixi, "is_running", lambda self: False),
+                  mock.patch.object(backends.Pixi, "prefix", lambda s, i=None: self.tmp / "prefix"),
+                  mock.patch("gdl.recipe.write_pixi_env_location")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.s = Settings(self.toml)
+        self.inst = self.s.update(self.s.new_instance("p"), backend="pixi", profile="minimal")
+        self.env(one_env_lock("gdal-3.10.3-py_0.conda", "r-data.table-1.0-h_1.conda"))
+
+    def env(self, lock):
+        from gdl.recipe import write_env_project
+        write_env_project(self.inst, "[workspace]\nname = 'p'\n", lock)
+
+    def test_versions_and_changes(self):
+        v = self.snapshots.versions(one_env_lock("gdal-3.10.3-py_0.conda", "r-data.table-1.0-h_1.conda"), "linux-64")
+        self.assertEqual(v, {"gdal": "3.10.3", "r-data.table": "1.0", "view-inline": "0.5.1"})
+        self.assertEqual(self.snapshots.changes({"a": "1", "b": "1"}, {"b": "2", "c": "1"}),
+                         ["+ c 1", "- a 1", "~ b 1 → 2"])
+
+    def test_take_restore_delete(self):
+        info = self.tmp / "prefix/lib/python3.13/site-packages/hand-2.0.dist-info"
+        info.mkdir(parents=True)
+        (info / "INSTALLER").write_text("pip\n")
+        first = self.snapshots.take(self.s, self.inst, " before ")
+        old = (self.inst.state_dir / "env/pixi.lock").read_text()
+        self.assertEqual((first.recipe.label, first.recipe.pip), ("before", ["hand==2.0"]))
+        self.env(one_env_lock("gdal-3.11.0-py_0.conda"))
+        second = self.snapshots.take(self.s, self.inst)
+        self.assertEqual([x.id for x in self.snapshots.listing(self.inst)], [second.id, first.id])
+        said = []
+        self.snapshots.restore(self.s, self.inst, first.id, said.append, build=False)
+        self.assertEqual((self.inst.state_dir / "env/pixi.lock").read_text(), old)
+        self.assertIn("hand==2.0", said[-1])
+        self.snapshots.delete(self.inst, first.id)
+        self.assertEqual(len(self.snapshots.listing(self.inst)), 1)
+        with self.assertRaises(GdlError):
+            self.snapshots.restore(self.s, self.inst, first.id, said.append)
+
+    def test_restore_of_an_unknown_profile(self):
+        snap = self.snapshots.take(self.s, self.inst)
+        text = snap.path.read_text().replace('profile = "minimal"', 'profile = "gone-profile"')
+        snap.path.write_text(text)
+        said = []
+        self.snapshots.restore(self.s, self.inst, snap.id, said.append, build=False)
+        self.assertTrue(any("isn't in this geodatalab" in x for x in said))
+        self.assertEqual(self.s.get("p").profile, "gone-profile")
+        self.assertEqual((self.inst.state_dir / "env/profile").read_text().strip(), "gone-profile")
+
+    def test_restore_build_keeps_the_lock(self):
+        from gdl import backends
+        snap = self.snapshots.take(self.s, self.inst)
+        seen = []
+        with mock.patch.object(backends.Pixi, "build", lambda s, out: seen.append(s.keep_lock)):
+            self.snapshots.restore(self.s, self.inst, snap.id, lambda line: None)
+        self.assertEqual(seen, [True])
+
+    def test_refusals(self):
+        with self.assertRaises(GdlError):   # GUI app profile without an env yet
+            self.snapshots.take(self.s, self.s.update(self.s.new_instance("q"), backend="pixi", profile="qgis"))
+        with mock.patch("gdl.backends.Container.installed", lambda self: False), self.assertRaises(GdlError):
+            self.snapshots.take(self.s, self.s.update(self.inst, backend="container"))
+
+    def test_container_snapshots(self):
+        from gdl import backends, cleanup
+        inst = self.s.update(self.inst, backend="container", image_tag="2026.12-minimal")
+        calls = []
+
+        def fake_run(argv, **kw):
+            calls.append(argv[1:])
+            return mock.Mock(returncode=0, stderr="", stdout="")
+        with mock.patch("gdl.backends.Container.installed", lambda self: True), \
+                mock.patch("gdl.backends.Container.rt", "podman"), \
+                mock.patch("gdl.backends.Container.is_running", lambda self: False), \
+                mock.patch("gdl.backends.Container.image_profile", lambda self, img: "minimal"), \
+                mock.patch("gdl.snapshots.capture", lambda argv: "sha256:x"), \
+                mock.patch("gdl.snapshots.subprocess.run", fake_run):
+            snap = self.snapshots.take(self.s, inst, "img")
+            tag = f"geodatalab:snap-p-{snap.id}"
+            self.assertEqual(calls[-1], ["tag", "geodatalab:2026.12-minimal", tag])
+            self.assertEqual(snap.recipe.image, tag)
+            self.assertEqual(self.snapshots.images(inst), [tag])
+            self.s.update(inst, image_tag="2027.01-minimal")                 # rebuilt since
+            self.snapshots.restore(self.s, self.s.get("p"), snap.id, lambda line: None)
+            self.assertEqual(self.s.get("p").image_tag, f"snap-p-{snap.id}")
+            with self.assertRaisesRegex(GdlError, "starts from"):          # in use: kept
+                self.snapshots.delete(self.s.get("p"), snap.id, self.s)
+            self.s.update(self.s.get("p"), image_tag="2027.01-minimal")
+            items, _ = cleanup.instance_files(self.s, self.s.get("p")) if cleanup._runtime() else ([], [])
+            if items:
+                self.assertTrue(any(it.label.startswith("Snapshot images") for it in items))
+            self.snapshots.delete(self.s.get("p"), snap.id, self.s)
+            self.assertEqual(calls[-1], ["rmi", tag])
+            self.assertEqual(self.snapshots.listing(inst), [])
+        with self.assertRaisesRegex(GdlError, "other backend"):            # a pixi snapshot on a container
+            pixi_snap = self.snapshots.take(self.s, self.s.update(self.s.get("p"), backend="pixi"))
+            self.snapshots.restore(self.s, self.s.update(self.s.get("p"), backend="container"), pixi_snap.id,
+                                   lambda line: None)
+
+    def test_tui_history(self):
+        import asyncio
+        from gdl.tui import Ask, GeodatalabApp
+        from textual.widgets import DataTable, Input, Static, TabbedContent
+
+        async def go():
+            app = GeodatalabApp(instance="p")
+            async with app.run_test(size=(120, 50)) as pilot:
+                await pilot.pause()
+                app.query_one("#tabs", TabbedContent).active = "tab-history"
+                await pilot.pause()
+                table = app.query_one("#h-table", DataTable)
+                app.query_one("#h-label", Input).value = "good one"
+                app.snapshot_take()
+                await pilot.pause()
+                self.assertEqual(table.row_count, 1)
+                self.assertEqual(table.get_row_at(0)[3], "good one")
+                self.env(one_env_lock("gdal-3.11.0-py_0.conda"))
+                app.show_history()
+                await pilot.pause()
+                self.assertIn("gdal 3.11.0 → 3.10.3", str(app.query_one("#h-changes", Static).render()))
+                ran = []
+                app.op = lambda title, method, **kw: ran.append(method)
+                app.snapshot_restore()
+                await pilot.pause()
+                self.assertIsInstance(app.screen, Ask)
+                app.screen.dismiss(True)
+                await pilot.pause()
+                self.assertEqual(ran, ["restore_snapshot"])
+                app.snapshot_delete()
+                await pilot.pause()
+                app.screen.dismiss(True)
+                await pilot.pause()
+                self.assertFalse(table.display)
+        asyncio.run(go())
+
+
+class TestManage(Base):
+    def setUp(self):
+        super().setUp()
+        from gdl import backends
+        for p in (mock.patch.object(backends.Pixi, "is_running", lambda self: False),
+                  mock.patch.object(backends.Pixi, "installed", lambda self: False),
+                  mock.patch.object(backends.Container, "is_running", lambda self: False),
+                  mock.patch("gdl.recipe.write_pixi_env_location")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.s = Settings(self.toml)
+        self.s.update(self.s.new_instance("default"), backend="pixi", profile="teaching", workspace="/w")
+
+    def test_rename(self):
+        from gdl import manage
+        a = self.s.update(self.s.new_instance("a"), memory="4G")
+        a.state_dir.mkdir(parents=True)
+        (a.state_dir / "marker").write_text("x")
+        manage.rename(self.s, "a", "b", lambda line: None)
+        self.assertEqual(self.s.names(), ["default", "b"])
+        self.assertEqual(self.s.get("b").memory, "4G")
+        self.assertTrue((self.tmp / ".gdl/b/marker").exists())
+        for bad in ("default", "b", "Bad Name"):
+            with self.assertRaises(GdlError):
+                manage.rename(self.s, "default", bad, lambda line: None)
+        manage.rename(self.s, "default", "main", lambda line: None)       # default → a named one
+        self.assertEqual(self.s.names(), ["b", "main"])
+        self.assertEqual((self.s.get("main").profile, self.s.get("b").workspace), ("teaching", "/w"))  # inherited kept
+        svc = self.s.new_instance("db", "postgis")
+        with self.assertRaisesRegex(GdlError, "volume"):
+            manage.rename(self.s, svc.name, "db2", lambda line: None)
+        with mock.patch("gdl.backends.Pixi.is_running", lambda self: True), self.assertRaisesRegex(GdlError, "running"):
+            manage.rename(self.s, "b", "c", lambda line: None)
+
+    def test_rename_container_and_own_env(self):
+        from gdl import manage
+        c = self.s.update(self.s.new_instance("c"), backend="container")
+        downs = []
+        with mock.patch("gdl.backends.Container.compose", lambda self, *a, inst=None: (["down", self.inst.name], {})), \
+                mock.patch("gdl.manage.subprocess.run", lambda argv, **kw: downs.append(argv)):
+            manage.rename(self.s, c.name, "c2", lambda line: None)
+        self.assertEqual(downs, [["down", "c"]])                          # the old container goes
+        from gdl.recipe import write_env_project
+        p = self.s.update(self.s.new_instance("p"), backend="pixi")
+        write_env_project(p, "[workspace]\n", "lock")
+        cleaned = []
+        with mock.patch("gdl.backends.Pixi.installed", lambda self: True), \
+                mock.patch("gdl.backends.Pixi.clean", lambda self, out: cleaned.append(self.inst.name)):
+            self.assertTrue(manage.rename(self.s, "p", "p2", lambda line: None))  # must be built again
+        self.assertEqual(cleaned, ["p"])
+        self.assertEqual((self.tmp / ".gdl/p2/env/pixi.lock").read_text(), "lock")
+
+    def test_container_tags_follow(self):
+        from gdl import manage
+        c = self.s.update(self.s.new_instance("c"), backend="container", image_tag="i-c")
+        calls = []
+        ok = lambda argv, **kw: calls.append(argv[1:]) or mock.Mock(returncode=0)  # noqa: E731
+        with mock.patch("gdl.backends.Container.rt", "podman"), mock.patch("gdl.manage.subprocess.run", ok), \
+                mock.patch("gdl.backends.Container.compose", lambda self, *a, inst=None: (["x"], {})):
+            manage.duplicate(self.s, "c", "c2")
+            self.assertEqual(calls[-1], ["tag", "geodatalab:i-c", "geodatalab:i-c2"])
+            self.assertEqual(self.s.get("c2").image_tag, "i-c2")       # its own tag, not the original's
+            manage.rename(self.s, "c", "d", lambda line: None)
+            self.assertIn(["tag", "geodatalab:i-c", "geodatalab:i-d"], calls)
+            self.assertEqual(calls[-1], ["rmi", "geodatalab:i-c"])
+            self.assertEqual(self.s.get("d").image_tag, "i-d")
+
+    def test_duplicate(self):
+        from gdl import manage
+        from gdl.recipe import write_env_project
+        src = self.s.update(self.s.new_instance("src"), frontend="jupyterlab", data=[DataDir("d", "/data", True)])
+        self.assertFalse(manage.duplicate(self.s, "src", "copy"))
+        copy = self.s.get("copy")
+        self.assertEqual((copy.profile, copy.data, copy.frontend), (src.profile, src.data, "jupyterlab"))
+        self.assertNotEqual(copy.port, src.port)
+        write_env_project(src, "[workspace]\n", "lock")
+        (src.state_dir / "app-profile").mkdir()
+        (src.state_dir / "app-profile" / "qgis.ini").write_text("x")
+        self.assertTrue(manage.duplicate(self.s, "src", "copy2"))
+        self.assertEqual((self.tmp / ".gdl/copy2/env/pixi.lock").read_text(), "lock")
+        self.assertTrue((self.tmp / ".gdl/copy2/app-profile/qgis.ini").exists())
+        with self.assertRaises(GdlError):
+            manage.duplicate(self.s, "src", "copy")                        # taken
+
+
+class TestPerInstanceLocks(Base):
+    def test_container_build_keeps_an_own_tag(self):
+        from gdl import backends
+        s = Settings(self.toml)
+        inst = s.update(s.new_instance("c"), backend="container", profile="kitchen")
+        tags = []
+        ok = lambda argv, **kw: tags.append(argv[1:]) or mock.Mock(returncode=0)  # noqa: E731
+        with mock.patch.object(backends.Container, "rt", "podman"), \
+                mock.patch.object(backends.Container, "_run_compose", lambda *a, **k: None), \
+                mock.patch.object(backends.subprocess, "run", ok):
+            backends.Container(s, inst).build(lambda line: None)
+        self.assertEqual(tags[-1][0], "tag")
+        self.assertEqual(tags[-1][-1], "geodatalab:i-c")
+        self.assertEqual(s.get("c").image_tag, "i-c")
+
+    def test_import_of_an_unknown_profile(self):
+        from gdl.recipe import Recipe, import_recipe
+        s = Settings(self.toml)
+        manifest = '[workspace]\nname = "x"\nchannels = ["conda-forge"]\nplatforms = ["linux-64"]\n\n' \
+                   '[dependencies]\npython = "3.13.*"\njupyterlab = "*"\n'
+        r = Recipe(name="old", settings={"backend": "pixi", "profile": "kitchen-2025", "frontend": "jupyterlab"},
+                   manifest=manifest, lock=one_env_lock("jupyterlab-4.5.0-py_0.conda"))
+        with mock.patch("gdl.recipe.write_pixi_env_location"):
+            inst = import_recipe(s, r, "old", str(self.tmp / "ws"))
+        self.assertEqual((inst.profile, inst.frontend), ("kitchen-2025", "jupyterlab"))  # read from its env
+        self.assertTrue(inst.port)
+        self.assertEqual(config.instance_frontends(inst), ["jupyterlab", "none"])
+        from gdl.recipe import profile_note
+        self.assertIn("isn't in this geodatalab", profile_note("kitchen-2025"))
+        self.assertEqual(profile_note("kitchen"), "")
+        c = Recipe(name="img", settings={"backend": "container", "profile": "kitchen-2025"}, image="geodatalab:x")
+        with self.assertRaisesRegex(GdlError, "built from a profile"):
+            import_recipe(s, c, "img", str(self.tmp / "ws"))
+
+    def test_cli_import_with_several_instances(self):
+        from gdl import __main__ as cli
+        s = Settings(self.toml)
+        for n in ("a", "b"):
+            s.update(s.new_instance(n), backend="pixi", profile="minimal")
+        with mock.patch("gdl.__main__.import_cmd", lambda settings, a: 7, create=True):
+            self.assertEqual(cli.main(["import", "x.gdlenv.toml"]), 7)   # no "pick one with -i"
+
+    def test_lock_is_per_instance_and_repo_on_request(self):
+        from gdl import backends
+        s = Settings(self.toml)
+        a = s.update(s.new_instance("a"), backend="pixi", profile="kitchen")
+        ran = []
+        with mock.patch.object(backends, "run", lambda argv, out, env=None: ran.append(argv)), \
+                mock.patch.object(backends, "gen", lambda: mock.Mock(main=lambda x: 0)), \
+                mock.patch.object(backends.Pixi, "adopt", lambda self, out, inst=None: ran.append(["adopt"])), \
+                mock.patch.object(backends.Pixi, "wanted_manifest", lambda self, inst=None: None), \
+                mock.patch.object(backends.Pixi, "owns_env", lambda self, inst=None: bool(ran)), \
+                mock.patch.object(backends.Pixi, "exe", staticmethod(lambda: "pixi")):
+            backends.Pixi(s, a).lock(lambda line: None)
+            self.assertEqual(ran[0], ["adopt"])                          # first its own copy …
+            self.assertEqual(ran[1][1], "update")                         # … then only it moves
+            self.assertIn(str(a.state_dir / "env" / "pixi.toml"), ran[1])
+            ran.clear()
+            ran.append(["x"])
+            backends.Pixi(s, a).lock(lambda line: None, ["kitchen"], repo=True)
+            self.assertEqual(ran[-1][1:4], ["update", "--manifest-path", str(backends.Pixi.MANIFEST)])
+
+
+class TestQol(Base):
+    def test_tui(self):
+        import asyncio
+        from gdl import tui
+        from gdl.tui import GeodatalabApp, HelpScreen
+        from textual.widgets import DataTable, Input, Static
+        s = Settings(self.toml)
+        for n in ("alpha", "beta", "gamma"):
+            s.update(s.new_instance(n), backend="pixi", profile="teaching", workspace=f"/w/{n}")
+        GeodatalabApp.remember_build(s.get("beta"), "Build teaching", 135)
+
+        async def go():
+            app = GeodatalabApp(instance="beta")
+            async with app.run_test(size=(140, 50)) as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                table = app.query_one("#instances", DataTable)
+                self.assertIn("took 2m 15s", str(app.query_one("#overview", Static).render()))
+                # filter
+                await pilot.press("slash")
+                await pilot.press("a", "l")
+                await pilot.pause()
+                self.assertEqual([k.value for k in table.rows], ["alpha"])
+                await pilot.press("escape")
+                await pilot.pause()
+                self.assertEqual(len(table.rows), 3)
+                self.assertEqual(app.query_one("#filter", Input).value, "")
+                # sort cycles name → state → kind and is remembered
+                app.cycle_sort()
+                self.assertEqual(Settings(self.toml).gdl["sort"], "state")
+                app.cycle_sort(); app.cycle_sort()
+                self.assertEqual(Settings(self.toml).gdl["sort"], "name")
+                self.assertEqual([k.value for k in table.rows], ["alpha", "beta", "gamma"])
+                # help
+                await pilot.press("question_mark")
+                await pilot.pause()
+                self.assertIsInstance(app.screen, HelpScreen)
+                shot = app.export_screenshot()
+                self.assertTrue(all(w in shot for w in ("History", "Rename", "Filter")))
+                await pilot.press("escape")
+                await pilot.pause()
+                # copy a value: click the ▣ after it (clicks on the value itself do nothing)
+                copied = []
+                with mock.patch.object(tui, "native_copy", lambda v: copied.append(v) or True):
+                    ws = "Workspace:  /w/alpha"                       # 4th line, after 1 row of padding
+                    await pilot.hover("#overview", offset=(2 + len(ws) + 1, 4))
+                    self.assertEqual(app.query_one("#overview").tooltip, "Copy")   # says so on hover
+                    await pilot.hover("#overview", offset=(4, 4))
+                    self.assertIsNone(app.query_one("#overview").tooltip)
+                    await pilot.click("#overview", offset=(2 + len(ws) + 1, 4))
+                    await pilot.click("#overview", offset=(2 + 13, 4))
+                    await pilot.click("#overview", offset=(2 + 13, 4), times=2)
+                    await pilot.pause()
+                self.assertEqual(app.current, "alpha")              # the filter picked it, and it stays
+                self.assertEqual(copied, ["/w/alpha"])
+                line = app.status_line("Env:      own (qgis)  /x/env/default")
+                self.assertEqual(line.plain, "Env:      own (qgis)  /x/env/default ▣")
+                self.assertEqual(app.status_line("Lock:     pixi.lock").plain, "Lock:     pixi.lock")
+                # a finished job: told in gdl when on another tab, on the desktop after a minute
+                sent = []
+                with mock.patch.object(tui, "desktop_notify", lambda t, b: sent.append(b)):
+                    app.job_ended("Build done", "beta", 5, False)
+                    app.job_ended("Build done", "beta", 75, False)
+                    s.set_gdl(notify="off"); app.settings = Settings(self.toml)
+                    app.job_ended("Build done", "beta", 75, False)
+                self.assertEqual(sent, ["Build done (1m 15s)"])
+        asyncio.run(go())
+
+    def test_packages_undo(self):
+        import asyncio
+        from gdl.tui import GeodatalabApp
+        from textual.widgets import DataTable
+        s = Settings(self.toml)
+        inst = s.update(s.new_instance("p"), backend="pixi", profile="minimal")
+        d = inst.state_dir / "env"
+        d.mkdir(parents=True)
+        (d / "profile").write_text("minimal\n")
+        (d / "pixi.toml").write_text('[tool.geodatalab]\nprofile = "minimal"\nbundles = []\nextras = ["jq"]\n')
+
+        async def go():
+            app = GeodatalabApp(instance="p")
+            async with app.run_test(size=(140, 50)) as pilot:
+                await pilot.pause()
+                table = app.query_one("#pk-table", DataTable)
+                app.pk_rm()                                   # jq: applied → struck through, not gone
+                self.assertEqual(app.extras, [])
+                self.assertEqual(str(table.get_row_at(0)[3]), "removed: Apply")
+                self.assertEqual(str(app.query_one("#pk-rm").label), "Undo remove")
+                app.pk_rm()                                   # undo
+                self.assertEqual(app.extras, ["jq"])
+                self.assertEqual(table.row_count, 1)
         asyncio.run(go())
 
 
@@ -1257,7 +1770,7 @@ class TestDesktopApps(Base):
         self.assertEqual(chans, ["conda-forge/label/y"])
         self.assertEqual(conda["foo"], 'foo = { version = "1.*", channel = "conda-forge/label/y" }')
 
-    def test_build_resolves_stale_own_env(self):
+    def test_build_keeps_lock_and_lock_follows_profiles(self):
         from gdl import packages
         from gdl.backends import Pixi
         s, inst = self.inst("qgis-ltr", name="st")
@@ -1271,11 +1784,15 @@ class TestDesktopApps(Base):
                 mock.patch.object(packages, "run", lambda argv, out, env=None: calls.append(argv[1])), \
                 mock.patch.object(Pixi, "_build_own", lambda self, out: calls.append("install")), \
                 mock.patch.object(Pixi, "exe", staticmethod(lambda: "pixi")):
-            Pixi(s, inst).build(print)
-            self.assertEqual(calls, ["lock", "install"])        # old manifest: solved again
-            calls.clear()
-            Pixi(s, s.get("st")).build(print)
-            self.assertEqual(calls, ["install"])                 # up to date: install only
+            said = []
+            Pixi(s, inst).build(said.append)
+            self.assertEqual(calls, ["install"])                 # Build installs the lock as it is …
+            self.assertTrue(any("profiles.toml has changed" in x for x in said))   # … and says it's behind
+            with mock.patch("gdl.backends.run", lambda argv, out, env=None: calls.append(argv[1])), \
+                    mock.patch("gdl.backends.gen", lambda: mock.Mock(main=lambda a: 0)):
+                Pixi(s, s.get("st")).lock(print)                 # Lock: today's manifest, then update
+            self.assertEqual(calls[-1], "update")
+            self.assertIn("3.44.*", (d / "pixi.toml").read_text())
 
     def test_apps_follow_bundles(self):
         import dataclasses

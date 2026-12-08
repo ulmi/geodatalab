@@ -12,7 +12,10 @@
 name = "PostGIS"
 description = "PostgreSQL + PostGIS database"
 port = 5432                          # port inside the container (host port: first free from here)
-volume = "/var/lib/postgresql/data"  # persistent data → named volume geodatalab-<instance>-data
+# Persistent data: a named volume geodatalab-<instance>-data, or a folder of yours (wizard / Settings:
+# "Database folder"). PostgreSQL 18 moved it one level up in the official images.
+volume = "/var/lib/postgresql/data"
+volume_since = { 18 = "/var/lib/postgresql" }
 shm_size = "1g"                      # Docker's default 64 MB is too small for parallel queries
 # -h 127.0.0.1: the image's first-boot init runs a temporary server on the unix socket
 # only; over TCP this passes once the real server is up
@@ -21,11 +24,15 @@ shell = ["psql", "-U", "{POSTGRES_USER}", "-d", "{POSTGRES_DB}"]
 url = "postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}/{POSTGRES_DB}"
 secrets = ["POSTGRES_PASSWORD"]      # generated per instance, stored in geodatalab.toml
 
-# Image variants; the first is the default. postgis/postgis publishes amd64
-# images only — on Apple Silicon they run emulated (or set another image).
+# Versions offered in the wizard (the first is the default); {version} in the images below.
+# Any other tag: Settings → Image. postgis/postgis publishes amd64 images only (on Apple
+# Silicon they run emulated, or set another image).
+versions = ["18-3.7", "19-3.7", "17-3.7", "16-3.7", "15-3.7"]
+version_label = "PostgreSQL {0} · PostGIS {1}"
+
 [images]
-debian = "docker.io/postgis/postgis:17-3.5"
-alpine = "docker.io/postgis/postgis:17-3.5-alpine"
+debian = "docker.io/postgis/postgis:{version}"
+alpine = "docker.io/postgis/postgis:{version}-alpine"
 
 [env]
 POSTGRES_USER = "gis"

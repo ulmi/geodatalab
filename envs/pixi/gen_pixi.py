@@ -109,6 +109,9 @@ def load() -> tuple[dict, dict]:
         for b in prof.get("bundles", []):
             if b not in bundles:
                 sys.exit(f"gen_pixi.py: profile {name!r} uses unknown bundle {b!r}")
+            for need in bundles[b].get("needs", []):
+                if need not in prof["bundles"]:
+                    sys.exit(f"gen_pixi.py: profile {name!r} has bundle {b!r}, which needs {need!r}")
     return bundles, profiles
 
 
