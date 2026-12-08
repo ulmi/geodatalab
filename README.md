@@ -318,7 +318,7 @@ geodatalab is mostly glue around other people's great work.
 - [Textual](https://textual.textualize.io) (and [Rich](https://github.com/Textualize/rich) underneath): the whole terminal UI, from the instance list to the dot-matrix graphs.
 - [conda-forge](https://conda-forge.org): where nearly every package comes from.
 
-**Ideas borrowed, with thanks, from**
+**Acknowledgments / Inspiration**
 
 - [lazydocker](https://github.com/jesseduffield/lazydocker) and [lazygit](https://github.com/jesseduffield/lazygit): one keyboard-driven screen for everything, a key per action in the footer
 - [btop](https://github.com/aristocratos/btop): the Monitor tab's graphs
