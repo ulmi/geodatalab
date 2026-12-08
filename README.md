@@ -14,7 +14,7 @@ A GIS workstation you don't have to set up by hand every time. Python GIS, [GRAS
 
 It runs either in a container ([Podman](https://podman.io) or [Docker](https://www.docker.com)) or in a [pixi](https://pixi.sh) environment, which needs neither a container runtime nor root. Your workspace and data folders show up in the same place on both, so a notebook doesn't care which one it's on.
 
-Every instance has its own lock with the exact version of every package, so updating one never drags the others along, and a project you park for six months still builds the same when you come back. About to break something? Take a snapshot first.
+Every instance has its own lock with the exact version of every package, so updating one never drags the others along, and a project you park for six months still builds the same when you come back. Or if you are about to break something, just take a snapshot first.
 
 ## Contents
 
