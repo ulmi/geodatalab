@@ -109,10 +109,7 @@ app = { label = "GRASS GIS", command = "grass --gui", package = "grass" }
 
 [bundle.qgis]
 description = "QGIS, latest release (with GRASS in one env: use LTR)"
-# draco: qgis 4.4.0 links libdraco.so.11 (draco 1.5.9) but doesn't declare it; unpinned, the solver
-# takes the older libpdal builds with draco 1.5.7 (libdraco.so.9), and QGIS only starts where the OS
-# has its own libdraco.so.11 (worked on Arch, failed on Linux Mint; 2026-12-03). Drop once fixed upstream.
-conda = ["qgis", "draco>=1.5.9"]
+conda = ["qgis"]
 check = ["qgis.core"]
 app = { label = "QGIS", command = "qgis", package = "qgis" }
 container_missing = "GUI app: pixi env only"
