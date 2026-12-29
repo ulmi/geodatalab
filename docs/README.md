@@ -1,11 +1,11 @@
 <div class="hero">
   <img src="images/logo.png" alt="" class="hero-logo">
   <h1 class="hero-title">GeoDataLab</h1>
-  <p class="hero-tag">A geospatial workbench on Linux, macOS or Windows,<br>in a container or a pixi environment.</p>
+  <p class="hero-tag">A "Swiss army knife" GIS workstation, as small as you need: Python GIS, GRASS, QGIS, R, lidar and PostGIS, in containers or pixi environments.<br>Headless or not, on Linux, macOS and Windows.</p>
   <p class="hero-release">v0.6 · Strange Brew</p>
 </div>
 
-A GIS workstation you don't have to set up by hand every time. Python GIS, GRASS, R, lidar tools, databases, the usual suspects, served through JupyterLab, marimo, QGIS or a plain shell. A small terminal app, the **manager**, creates and runs them.
+You don't have to set it up by hand every time: the usual suspects come ready, served through JupyterLab, marimo, QGIS or a plain shell. A small terminal app, the **manager**, creates and runs them.
 
 One line on Linux, macOS, or Windows, then open **GeoDataLab** from your app menu.
 

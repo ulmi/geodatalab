@@ -1,6 +1,7 @@
 - Start
   - [Home](/)
   - [Get started](/get-started.md)
+  - [About](/about.md)
 - The manager
   - [Tour](/guide/manager.md)
   - [Workbenches](/guide/workbenches.md)

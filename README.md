@@ -5,24 +5,29 @@
 <h1 align="center">geodatalab</h1>
 
 <p align="center">
-  A geospatial workbench on Linux, macOS or Windows: in a container (Podman/Docker) or a pixi environment
+  A "Swiss army knife" GIS workstation, as small as you need: Python GIS, GRASS, QGIS, R, lidar and PostGIS,<br>
+  in containers or pixi environments. Headless or not, on Linux, macOS and Windows.
+</p>
+
+<p align="center">
+  <a href="https://ulmi.github.io/geodatalab/"><b>Documentation: ulmi.github.io/geodatalab</b></a>
 </p>
 
 ---
 
-A GIS workstation you don't have to set up by hand every time. Python GIS, [GRASS](https://grass.osgeo.org), [R](https://www.r-project.org), lidar tools, databases, the usual suspects, served through [JupyterLab](https://jupyter.org), [marimo](https://marimo.io), [QGIS](https://qgis.org) or a plain shell. A small terminal app (the **manager**) creates and runs them. You can have several of these **workbenches** going at once, each with its own packages, folders and port, and they don't step on each other's toes.
+You don't have to set it up by hand every time: Python GIS, [GRASS](https://grass.osgeo.org), [R](https://www.r-project.org), lidar tools, databases, the usual suspects, served through [JupyterLab](https://jupyter.org), [marimo](https://marimo.io), [QGIS](https://qgis.org) or a plain shell. A small terminal app (the **manager**) creates and runs them. You can have several of these **workbenches** going at once, each with its own packages, folders and port, and they don't step on each other's toes.
 
 It runs either in a container ([Podman](https://podman.io) or [Docker](https://www.docker.com)) or in a [pixi](https://pixi.sh) environment, which needs neither a container runtime nor root. Your workspace and data folders show up in the same place on both, so a notebook doesn't care which one it's on.
 
 Every workbench has its own lock with the exact version of every package, so updating one never drags the others along, and a project you park for six months still builds the same when you come back. Or if you are about to break something, just take a snapshot first.
 
-**Documentation:** [get started](docs/get-started.md) · [use cases](docs/use-cases/README.md) · [the manager](docs/guide/manager.md) · [command line](docs/code/cli.md) · [what's new](CHANGELOG.md)
+**[Documentation](https://ulmi.github.io/geodatalab/):** [get started](docs/get-started.md) · [use cases](docs/use-cases/README.md) · [the manager](docs/guide/manager.md) · [command line](docs/code/cli.md) · [what's new](CHANGELOG.md)
 
 ## About
 
 This grew out of several projects, cause I was tired of setting up every machine again and juggling what each project needed. I also wanted to come back to a hibernating project after several months and find it still working, not broken by newer packages, and also cause I'm sort of an "Evel Knievel" distro hopper, so my setup has to survive the next jump.
 
-The project was already somehow working, but scattered and held together with a lot of tape. Now, with the "advent" of AI, it come to fruition, and it's somewhat ready for the public.
+The project was already somehow working, but scattered and held together with a lot of tape. Now, with the "advent" of AI, it came to fruition, and it's somewhat ready for the public.
 
 ## Install
 
