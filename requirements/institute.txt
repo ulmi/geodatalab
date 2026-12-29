@@ -1,5 +1,5 @@
 # GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
-# institute: lab + R + Julia
+# institute: lab + R + Julia + rpy2
 geopandas
 rasterio
 rioxarray

@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import Callable
 
 from . import config
-from .config import (DUCKDB_INSTALL, FRONTENDS, GDL_PYTHON, R_INSTALL, ROOT, SHARED_PROFILES, STATE_ROOT, GdlError,
-                     Instance, Settings, container_missing, host_platform, noexec, pixi_env_location, pixi_platforms,
-                     lock_package_count, port_open, instance_apps, instance_field, instance_frontends, instance_has, own_env_profile,
+from .config import (DUCKDB_INSTALL, FRONTENDS, GDL_PYTHON, GTK_CACHES, IJULIA_INSTALL, R_INSTALL, ROOT, SHARED_PROFILES, STATE_ROOT, GdlError,
+                     Workbench, Settings, container_missing, host_platform, noexec, pixi_env_location, pixi_platforms,
+                     gtk_caches_missing, wants_linked_grass, lock_package_count, port_open, workbench_apps, workbench_field, workbench_frontends, workbench_has, own_env_profile,
                      profile_has, profile_info, write_pixi_env_location)
 from .render import NETWORK, build_root, gdl_env, image, service_url, service_urls, write_fragment
 
@@ -173,7 +173,7 @@ def kill_tree(pid: int) -> None:
 
 def follow_file(path: Path, out: Out, stop: threading.Event, lines: int = 200) -> None:
     if not path.exists():
-        out("No log yet — it appears when the instance starts.")
+        out("No log yet — it appears when the workbench starts.")
         while not path.exists():
             if stop.wait(1):
                 return
@@ -188,7 +188,7 @@ def follow_file(path: Path, out: Out, stop: threading.Event, lines: int = 200) -
                 time.sleep(0.5)
 
 
-def ensure_workspace(inst: Instance, out: Out) -> None:
+def ensure_workspace(inst: Workbench, out: Out) -> None:
     if not inst.workspace:
         raise GdlError("No workspace set. Set it in the TUI (Settings) or in geodatalab.toml.")
     ws = Path(inst.workspace)
@@ -200,7 +200,7 @@ def ensure_workspace(inst: Instance, out: Out) -> None:
 # ── Base ───────────────────────────────────────────────────────────────────────
 
 class Backend:
-    def __init__(self, settings: Settings, inst: Instance):
+    def __init__(self, settings: Settings, inst: Workbench):
         self.settings, self.inst = settings, inst
 
     def label(self) -> str: ...
@@ -221,7 +221,19 @@ class Backend:
     def lock(self, out: Out, profiles: list[str] | None = None, repo: bool = False) -> None: ...
     def logs(self, out: Out, stop: threading.Event) -> None: ...
     def shell(self) -> tuple[list[str], dict | None, Path]: ...
+    def exec_cmd(self, argv: list[str]) -> tuple[list[str], dict | None, Path]: ...
     def token(self) -> str: ...
+
+    def exec(self, argv: list[str]) -> int:
+        """Run argv inside the workbench like its Shell (workspace, data/<name>, GDL_*), stdin and
+        output passed through, no TTY needed; returns the command's exit code."""
+        if not argv:
+            raise GdlError("Nothing to run. Usage: gdl -w NAME exec -- COMMAND [ARGS...]")
+        cmd, env, cwd = self.exec_cmd(argv)
+        try:
+            return subprocess.call(cmd, env=env, cwd=cwd)
+        except FileNotFoundError as e:
+            raise GdlError(f"Can't run {cmd[0]}: {e}") from None
     def status(self) -> list[str]: ...
     def clean(self, out: Out, images: bool = False) -> None: ...
 
@@ -245,10 +257,10 @@ class Backend:
         return f"{base}?{param}={token}" if token else base
 
     def check_frontend(self) -> None:
-        """The instance's front end must be one its profile has packages for."""
-        if not self.inst.is_service and self.inst.frontend not in instance_frontends(self.inst):
-            have = ", ".join(instance_frontends(self.inst))
-            raise GdlError(f"Instance '{self.inst.name}' has no {FRONTENDS.get(self.inst.frontend, self.inst.frontend)}"
+        """The workbench's front end must be one its profile has packages for."""
+        if not self.inst.is_service and self.inst.frontend not in workbench_frontends(self.inst):
+            have = ", ".join(workbench_frontends(self.inst))
+            raise GdlError(f"Workbench '{self.inst.name}' has no {FRONTENDS.get(self.inst.frontend, self.inst.frontend)}"
                            f" (it offers: {have}). Pick another front end in Settings.")
 
     def restart(self, out: Out) -> None:
@@ -299,12 +311,13 @@ class Container(Backend):
         from .templates import get
         return get(self.inst.template)
 
-    def compose(self, *args: str, inst: Instance | None = None) -> tuple[list[str], dict]:
+    def compose(self, *args: str, inst: Workbench | None = None) -> tuple[list[str], dict]:
         """A workbench is compose.yml + its fragment; a service is its fragment alone."""
         inst = inst or self.inst
         frag = write_fragment(inst, None if inst.is_service else service_urls(self.settings, internal=True))
         env = {**os.environ, "PROFILE": inst.profile, "GDL_TAG": inst.image_tag or "latest",
-               "GDL_PORT": str(inst.port), "GDL_FRONTEND": inst.frontend}
+               # nothing listens (front end none): empty = a random local port, so two such never collide
+               "GDL_PORT": str(inst.port) if inst.needs_port else "", "GDL_FRONTEND": inst.frontend}
         files = [] if inst.is_service else ["-f", str(ROOT / "compose.yml")]
         argv = [*detect_runtime()[1], "-p", inst.container_name, *files, "-f", str(frag), *args]
         return argv, env
@@ -313,9 +326,9 @@ class Container(Backend):
         """The shared network every geodatalab container joins (Docker or Podman)."""
         if subprocess.run([self.rt, "network", "inspect", NETWORK], capture_output=True).returncode:
             run([self.rt, "network", "create", NETWORK], out)
-            out(f"Created network '{NETWORK}' (instances reach each other by name).")
+            out(f"Created network '{NETWORK}' (workbenches reach each other by name).")
 
-    def _run_compose(self, out: Out, *args: str, inst: Instance | None = None) -> None:
+    def _run_compose(self, out: Out, *args: str, inst: Workbench | None = None) -> None:
         argv, env = self.compose(*args, inst=inst)
         run(argv, out, env=env)
 
@@ -336,7 +349,7 @@ class Container(Backend):
         return next((ln.split("=", 1)[1] for ln in env.splitlines() if ln.startswith("GDL_PROFILE=")), "")
 
     def installed(self) -> bool:
-        """The image this instance starts from exists (workbench: built for its profile)."""
+        """The image this workbench starts from exists (workbench: built for its profile)."""
         img = image(self.inst)
         if self.inst.is_service:
             return bool(capture([self.rt, "image", "inspect", "-f", "{{.Id}}", img]))
@@ -347,7 +360,7 @@ class Container(Backend):
         owner = self._owner()
         if owner is not None and owner != str(ROOT):
             raise GdlError(f"A container named '{self.inst.container_name}' already exists and belongs to "
-                           f"{owner or 'another (older) geodatalab checkout'}. Use a separate instance here.")
+                           f"{owner or 'another (older) geodatalab checkout'}. Use a separate workbench here.")
 
     def label(self) -> str:
         return image(self.inst)
@@ -389,9 +402,9 @@ class Container(Backend):
         if subprocess.run([self.rt, "tag", f"geodatalab:{tag}", "geodatalab:latest"],
                           capture_output=True).returncode == 0:
             out("Tagged as geodatalab:latest")
-        # the instance keeps its own tag: a later build of the profile (by another instance,
+        # the workbench keeps its own tag: a later build of the profile (by another workbench,
         # or the same month's tag replaced) doesn't change the image it starts from
-        own = instance_tag(self.inst)
+        own = workbench_tag(self.inst)
         if subprocess.run([self.rt, "tag", f"geodatalab:{tag}", f"geodatalab:{own}"],
                           capture_output=True).returncode == 0:
             self.settings.update(self.inst, profile=profile, image_tag=own)
@@ -399,6 +412,12 @@ class Container(Backend):
         else:
             self.settings.update(self.inst, profile=profile, image_tag=tag)
             out(f"Build complete: geodatalab:{tag}")
+        from .selfupdate import built
+        built(self.inst.name)  # no longer "needs Build" after a geodatalab update
+        lock = ROOT / "requirements" / "locks" / f"{profile}.lock"  # History: the packages this image has
+        if lock.exists():
+            self.inst.state_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(lock, self.inst.state_dir / "image.lock")
 
     def lock(self, out, profiles=None, repo=False):  # images: the profile's uv lock (per profile)
         profiles = profiles or [self.inst.profile]
@@ -412,7 +431,8 @@ class Container(Backend):
             if why := container_missing(p):
                 raise GdlError(f"Profile '{p}' has no image to lock. {' '.join(why)}")
             out(f"Locking {p} [python {GDL_PYTHON}, {plat}] ...")
-            args = ["pip", "compile", "--quiet", f"requirements/{p}.txt", "requirements/build.txt",
+            # --upgrade: without it uv keeps the versions already in the lock it writes over
+            args = ["pip", "compile", "--quiet", "--upgrade", f"requirements/{p}.txt", "requirements/build.txt",
                     "-c", "requirements/image-constraints.txt",
                     "--python-version", GDL_PYTHON, "--python-platform", plat,
                     "--custom-compile-command", f"pixi run lock {p}", "-o", f"requirements/locks/{p}.lock"]
@@ -455,7 +475,7 @@ class Container(Backend):
         elif have is None:
             raise GdlError(f"No '{want}' image yet ({img}). Build it first.")
         elif have not in (want, ""):
-            raise GdlError(f"{img} is the '{have}' image, but this instance is '{want}'. Build it first.")
+            raise GdlError(f"{img} is the '{have}' image, but this workbench is '{want}'. Build it first.")
         self.check_frontend()
         out(f"Starting [{image(self.inst)}, front end {self.inst.frontend}, port {self.inst.port}] ...")
         self._run_compose(out, "up", "-d")
@@ -495,6 +515,15 @@ class Container(Backend):
         else:
             cmd = ["bash"]
         return [self.rt, "exec", "-it", self.inst.container_name, *cmd], None, ROOT
+
+    def exec_cmd(self, argv):
+        self._guard_foreign()
+        if not self.is_running():
+            hint = "" if self.inst.is_service else " (front end none keeps it running without a server)"
+            raise GdlError(f"'{self.inst.name}' is not running. Start it first: gdl -w {self.inst.name} start{hint}")
+        tty = ["-t"] if sys.stdin.isatty() and sys.stdout.isatty() else []  # an interactive python/R prompt works
+        where = [] if self.inst.is_service else ["-w", "/gdl/workspace"]   # GDL_* come with the container
+        return [self.rt, "exec", "-i", *tty, *where, self.inst.container_name, *argv], None, ROOT
 
     def url(self):
         return service_url(self.inst) if self.inst.is_service else super().url()
@@ -549,7 +578,7 @@ class Container(Backend):
 
 # ── pixi (conda-forge env, Jupyter as a host process) ──────────────────────────
 
-def instance_tag(inst: Instance) -> str:
+def workbench_tag(inst: Workbench) -> str:
     """The image tag a container workbench keeps after its builds: its own, not the profile's."""
     return f"i-{inst.name}"
 
@@ -584,17 +613,17 @@ class Pixi(Backend):
     def px(self, sub: str, *args: str, manifest: Path | None = None) -> list[str]:
         return [self.exe(), sub, "--manifest-path", str(manifest or self.MANIFEST), *args]
 
-    # An instance runs on its profile's shared env (root pixi.toml, env = profile)
-    # or on its own env project .gdl/<instance>/env/ (env "default"), see recipe.py.
+    # A workbench runs on its profile's shared env (root pixi.toml, env = profile)
+    # or on its own env project .gdl/<workbench>/env/ (env "default"), see recipe.py.
     @staticmethod
-    def own_project(inst: Instance) -> Path:
+    def own_project(inst: Workbench) -> Path:
         return inst.state_dir / "env"
 
-    def owns_env(self, inst: Instance | None = None) -> bool:
+    def owns_env(self, inst: Workbench | None = None) -> bool:
         return (self.own_project(inst or self.inst) / "pixi.toml").exists()
 
-    def project(self, inst: Instance | None = None) -> tuple[Path, str]:
-        """(manifest, environment name) the instance runs on."""
+    def project(self, inst: Workbench | None = None) -> tuple[Path, str]:
+        """(manifest, environment name) the workbench runs on."""
         inst = inst or self.inst
         if self.owns_env(inst):
             return self.own_project(inst) / "pixi.toml", "default"
@@ -605,6 +634,14 @@ class Pixi(Backend):
         """Our environment minus the manager env's activation, so pixi
         activates the target environment cleanly."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("PIXI_", "CONDA_"))}
+        # the `gdl` command (install.sh) puts the checkout on PYTHONPATH for the manager only:
+        # a workbench must not import our tests/ or tools/ instead of its own
+        if "PYTHONPATH" in env:
+            keep = [p for p in env["PYTHONPATH"].split(os.pathsep) if p and Path(p).resolve() != ROOT]
+            if keep:
+                env["PYTHONPATH"] = os.pathsep.join(keep)
+            else:
+                del env["PYTHONPATH"]
         return {**env, **(extra or {})}
 
     _prefixes: dict[str, dict[str, Path]] = {}  # manifest -> {env: prefix}, from `pixi info`
@@ -626,7 +663,7 @@ class Pixi(Backend):
             cls._prefixes[key] = found
         return cls._prefixes[key]
 
-    def prefix(self, inst: Instance | None = None) -> Path:
+    def prefix(self, inst: Workbench | None = None) -> Path:
         manifest, env = self.project(inst)
         return self.env_prefixes(manifest).get(env) or manifest.parent / ".pixi" / "envs" / env
 
@@ -681,7 +718,7 @@ class Pixi(Backend):
         stale.write_text("".join(f"{p}\n" for p in known))
         out(f"pixi environments now go to {cls.envs_dir()}.")
         if pixi:
-            out("Build (b) each pixi instance before starting it — quick, files come from pixi's cache.")
+            out("Build (b) each pixi workbench before starting it — quick, files come from pixi's cache.")
         out("The manager env moves too: the next `pixi run gdl` reinstalls it (about 200 MB).")
         if known:
             out("The old environments can go: GDL Tools → Free disk space.")
@@ -712,18 +749,18 @@ class Pixi(Backend):
         return "healthy" if port_open(self.inst.port) else "starting"
 
     def _guard_env(self, profile: str) -> None:
-        """Refuse to modify an env that another instance's Jupyter runs from."""
+        """Refuse to modify an env that another workbench's Jupyter runs from."""
         env = dataclasses.replace(self.inst, profile=profile).env_name
         for n in self.settings.names():
             other = self.settings.get(n)
             be = Pixi(self.settings, other)
             if other.backend == "pixi" and other.env_name == env and not be.owns_env() and be.is_running():
-                raise GdlError(f"Instance '{n}' is running from the '{env}' environment. Stop it first.")
+                raise GdlError(f"Workbench '{n}' is running from the '{env}' environment. Stop it first.")
 
     def lock(self, out, profiles=None, repo=False):
-        """Re-solve this instance's own env to the latest versions (its manifest first
+        """Re-solve this workbench's own env to the latest versions (its manifest first
         regenerated from today's profiles.toml). repo=True: the shared pixi.lock of the
-        checkout instead (the versions new instances start from), for these profiles."""
+        checkout instead (the versions new workbenches start from), for these profiles."""
         if not repo:
             return self._lock_own(out)
         gen().main([])
@@ -733,7 +770,8 @@ class Pixi(Backend):
         if len(profiles) >= len(SHARED_PROFILES) or not self.LOCK.exists():
             out("Solving all environments → pixi.lock ...")
             progress(0, 0, "Solving all environments")
-            run(self.px("lock"), out, env=self.clean_env())
+            # `pixi lock` keeps the versions an existing lock has; `update` moves them to the latest
+            run(self.px("update" if self.LOCK.exists() else "lock"), out, env=self.clean_env())
         else:
             envs = [a for p in profiles for a in ("-e", dataclasses.replace(self.inst, profile=p).env_name)]
             out(f"Updating {', '.join(profiles)} in pixi.lock ...")
@@ -754,14 +792,16 @@ class Pixi(Backend):
         if want and not same_env(want, manifest.read_text(encoding="utf-8")):
             manifest.write_text(want, encoding="utf-8")
             out("Its package list follows profiles.toml as it is now.")
-        out(f"Re-solving the env of '{self.inst.name}' to the latest versions (only this instance) ...")
+        out(f"Re-solving the env of '{self.inst.name}' to the latest versions (only this workbench) ...")
         progress(0, 0, f"Solving the env of '{self.inst.name}'")
         run(self.px("update", manifest=manifest), out, env=self.clean_env())
         self._prefixes.pop(str(manifest), None)
+        if self.installed():
+            self._gtk_caches(out, self.inst)
         out("Wrote its pixi.lock")
 
-    def adopt(self, out, inst: Instance | None = None) -> None:
-        """Give the instance its own env project: a copy of its profile's env from the shared
+    def adopt(self, out, inst: Workbench | None = None) -> None:
+        """Give the workbench its own env project: a copy of its profile's env from the shared
         pixi.lock (same versions, no solve). From then on Lock/Update touch only it."""
         from .recipe import env_manifest, extract_lock, write_env_project
         inst = inst or self.inst
@@ -771,8 +811,8 @@ class Pixi(Backend):
                           extract_lock(self.LOCK.read_text(encoding="utf-8"), inst.env_name))
         out(f"'{inst.name}' gets its own lock: a copy of '{inst.env_name}' from pixi.lock (same versions).")
 
-    def wanted_manifest(self, inst: Instance | None = None) -> str | None:
-        """The own manifest today's profiles.toml would give this instance (None = can't
+    def wanted_manifest(self, inst: Workbench | None = None) -> str | None:
+        """The own manifest today's profiles.toml would give this workbench (None = can't
         tell: an env imported for a profile this checkout doesn't have)."""
         from .config import own_choice
         inst = inst or self.inst
@@ -788,7 +828,7 @@ class Pixi(Backend):
             pass
         return None
 
-    def _check_platform(self, inst: Instance) -> None:
+    def _check_platform(self, inst: Workbench) -> None:
         """Clear error for a profile pixi.toml doesn't offer on this machine."""
         here = host_platform()
         path, env = self.project(inst)
@@ -798,7 +838,7 @@ class Pixi(Backend):
                            f"(only {', '.join(plats)}). Use the container backend or another profile.")
 
     def _building(self) -> int | None:
-        """pid of a Build of this instance still running (TUI or CLI), else None."""
+        """pid of a Build of this workbench still running (TUI or CLI), else None."""
         try:
             pid = int(self._f("building").read_text())
         except (OSError, ValueError):
@@ -848,7 +888,7 @@ class Pixi(Backend):
         return self._build_own(out)
 
     def _stale_note(self, out) -> None:
-        """Build installs the instance's lock as it is. If profiles.toml has moved on since
+        """Build installs the workbench's lock as it is. If profiles.toml has moved on since
         (a newer geodatalab, a new pin), say so: Lock or Update brings it in, on request."""
         if self.keep_lock:
             return
@@ -887,9 +927,15 @@ class Pixi(Backend):
             t.join()
         progress(total, total, what)
 
-    def _in_env(self, inst: Instance, *cmd: str) -> list[str]:
+    def _in_env(self, inst: Workbench, *cmd: str) -> list[str]:
         manifest, env = self.project(inst)
         return self.px("run", "--as-is", "-e", env, *cmd, manifest=manifest)  # never installs behind our back
+
+    def _gtk_caches(self, out, inst) -> None:
+        try:
+            run(self._in_env(inst, "python", "-c", GTK_CACHES), out, env=self.clean_env())
+        except GdlError:
+            out("Could not make the GTK caches: a GUI app may miss icons or crash in file dialogs.")
 
     def _post_install(self, out, inst):
         bridge = ("import pathlib, shutil, subprocess, sys, sysconfig\n"
@@ -900,16 +946,17 @@ class Pixi(Backend):
                   "    sys.path.append(p); import grass.script; print('GRASS Python API bridged:', p)\n")
         env = self.clean_env()
         run(self._in_env(inst, "python", "-c", bridge), out, env=env)
-        if cran := instance_field(inst, "cran"):
+        self._gtk_caches(out, inst)
+        if cran := workbench_field(inst, "cran"):
             out(f"R packages not on conda-forge ({', '.join(cran)}) ...")
             run(self._in_env(inst, "Rscript", "-e", R_INSTALL, *cran), out, env=env)
-        if exts := instance_field(inst, "duckdb"):
+        if exts := workbench_field(inst, "duckdb"):
             out("DuckDB extensions (so they load offline) ...")
             run(self._in_env(inst, "python", "-c", DUCKDB_INSTALL, *exts), out, env=env)
-        if instance_has(inst, "julia"):
+        if workbench_has(inst, "julia"):
             out("Installing IJulia ...")
             try:
-                run(self._in_env(inst, "julia", "-e", "using Pkg; Pkg.add(\"IJulia\"); using IJulia"), out, env=env)
+                run(self._in_env(inst, "julia", "-e", IJULIA_INSTALL), out, env=env)
             except GdlError:
                 out("IJulia install failed — Julia kernel unavailable.")
         try:
@@ -923,7 +970,7 @@ class Pixi(Backend):
             out("Already running.")
             return
         self._refuse_while_building()
-        if self.inst.frontend == "none" and instance_apps(self.inst):  # a GUI app instance: Start opens it
+        if self.inst.frontend == "none" and workbench_apps(self.inst):  # a GUI app workbench: Start opens it
             return self.launch(out)
         if not self.installed():
             raise GdlError(f"No pixi environment for profile '{self.inst.profile}'. Build it first.")
@@ -956,7 +1003,7 @@ class Pixi(Backend):
             if opened:
                 args.append(f"--ContentsManager.preferred_dir={self.inst.open}")
             cwd = root / "workspace"
-        out(f"Starting [instance {self.inst.name}, env {self.inst.env_name}, {self.inst.frontend}, "
+        out(f"Starting [workbench {self.inst.name}, env {self.inst.env_name}, {self.inst.frontend}, "
             f"port {self.inst.port}] ...")
         env = self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False)))
         pid = spawn_detached(self._in_env(self.inst, *args), env, cwd, self._f("jupyter.log"))
@@ -992,6 +1039,16 @@ class Pixi(Backend):
                 self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False))),
                 root / "workspace")
 
+    def exec_cmd(self, argv):
+        self._refuse_while_building()
+        if not self.installed():
+            raise GdlError(f"'{self.inst.name}' has no environment yet. Build it first: gdl -w {self.inst.name} build")
+        ensure_workspace(self.inst, lambda _: None)
+        root, _ = build_root(self.inst)
+        return (self._in_env(self.inst, *argv),
+                self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False))),
+                root / "workspace")
+
     def token(self):
         tf = self._f("token")
         return tf.read_text().strip() if self.is_running() and tf.exists() else ""
@@ -1009,7 +1066,7 @@ class Pixi(Backend):
         return pid if alive(pid) else None
 
     def apps_running(self) -> list[str]:
-        return [a["label"] for a in instance_apps(self.inst) if self._app_pid(a)]
+        return [a["label"] for a in workbench_apps(self.inst) if self._app_pid(a)]
 
     def _guard_apps(self) -> None:
         if open_ := self.apps_running():
@@ -1017,18 +1074,48 @@ class Pixi(Backend):
 
     def app_env(self, root: Path) -> dict:
         env = self.clean_env(gdl_env(self.inst, str(root), service_urls(self.settings, internal=False)))
-        if self.inst.app_profile == "own":  # settings + plugins of this instance only
+        if self.inst.app_profile == "own":  # settings + plugins of this workbench only
             base = self.inst.state_dir / "app-profile"
             for var, sub in (("QGIS_CUSTOM_CONFIG_PATH", "qgis"), ("GRASS_CONFIG_DIR", "grass")):
                 (base / sub).mkdir(parents=True, exist_ok=True)
                 env[var] = str(base / sub)
         return env
 
+    def linked_grass(self, out) -> str | None:
+        """QGIS Processing runs GRASS as the `grass` command it finds on PATH (Linux, macOS). For
+        `grass_from`, write a one-line `grass` into .gdl/<inst>/linked-bin that runs GRASS in that
+        workbench's env (its own libraries: no clash with QGIS's), and return the folder."""
+        name = self.inst.grass_from
+        if not name or not wants_linked_grass(self.inst):
+            return None
+        why = None
+        if name not in self.settings.names():
+            why = f"workbench '{name}' is gone"
+        else:
+            other = self.settings.get(name)
+            if other.backend != "pixi" or not workbench_has(other, "grass"):
+                why = f"'{name}' has no GRASS on pixi any more"
+            elif not Pixi(self.settings, other).installed():
+                why = f"'{name}' isn't built yet (Build it, then open QGIS again)"
+        if why:
+            out(f"QGIS opens without GRASS tools: {why}. Settings → GRASS tools in QGIS.")
+            return None
+        manifest, env = Pixi(self.settings, other).project()
+        folder = self.inst.state_dir / "linked-bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        cmd = shlex.join([self.exe(), "run", "--as-is", "--manifest-path", str(manifest), "-e", env, "grass"])
+        launcher = folder / "grass"
+        launcher.write_text(f"#!/bin/sh\n# GRASS for QGIS Processing, from workbench '{name}' (written by gdl)\n"
+                            f'exec {cmd} "$@"\n', encoding="utf-8")
+        launcher.chmod(0o755)
+        out(f"GRASS tools in QGIS (Processing toolbox): from the workbench '{name}'.")
+        return str(folder)
+
     def launch(self, out, label: str | None = None, watch: Callable[[str], None] | None = None) -> None:
-        """Open a GUI app of the instance (the first one unless `label` names one). With `watch`
+        """Open a GUI app of the workbench (the first one unless `label` names one). With `watch`
         (the TUI) return after a quick check and report a crash in the first ~20 s to watch(msg);
         without (the CLI, which exits) wait 3 s for one."""
-        apps = instance_apps(self.inst)
+        apps = workbench_apps(self.inst)
         app = next((a for a in apps if label in (None, a["label"])), None)
         if not app:
             raise GdlError(f"'{self.inst.name}' has no GUI app{f' {label}' if label else ''}. "
@@ -1037,6 +1124,8 @@ class Pixi(Backend):
         if not self.installed():  # a GUI app: opening it is all you ask for, so build first
             out(f"{app['label']} isn't installed yet: building its environment first.")
             self.build(out)
+        elif gtk_caches_missing(self.prefix()):  # an env built before gdl made them
+            self._gtk_caches(out, self.inst)
         if sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             raise GdlError(f"No display here (DISPLAY / WAYLAND_DISPLAY unset): {app['label']} is a GUI app, "
                            "so run gdl from a terminal in your graphical session.")
@@ -1048,8 +1137,10 @@ class Pixi(Backend):
         for w in warnings:
             out(w)
         log = self._app_file(app, "log")
-        out(f"Opening {app['label']} [instance {self.inst.name}] ...")
+        out(f"Opening {app['label']} [workbench {self.inst.name}] ...")
         env = self.app_env(root)
+        if app.get("package") == "qgis" and (linked := self.linked_grass(out)):
+            env["PATH"] = linked + os.pathsep + env.get("PATH", "")
         if sys.platform.startswith("linux"):
             env.update({k: v for k, v in app.get("linux_env", {}).items() if k not in os.environ})  # e.g. LTR: X11
             env.update(host_gpu_env(env))
@@ -1077,7 +1168,7 @@ class Pixi(Backend):
     # ── the desktop's app menu (Linux: an XDG .desktop entry) ──────────────────
 
     def menu_entry(self) -> Path:
-        """~/.local/share/applications/geodatalab-<instance>-<checkout>.desktop"""
+        """~/.local/share/applications/geodatalab-<workbench>-<checkout>.desktop"""
         import hashlib
         base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "applications"
         return base / f"geodatalab-{self.inst.name}-{hashlib.sha1(str(ROOT).encode()).hexdigest()[:6]}.desktop"
@@ -1096,18 +1187,18 @@ class Pixi(Backend):
         return str(found[0]) if found else "applications-science"
 
     def add_to_menu(self, out, label: str | None = None) -> Path:
-        """Put the app into the desktop's app menu: clicking it runs `gdl -i <instance> app`
+        """Put the app into the desktop's app menu: clicking it runs `gdl -w <workbench> app`
         (installs the env the first time, then opens the app)."""
         if not sys.platform.startswith("linux"):
             raise GdlError("Adding to the app menu works on Linux for now.")
-        apps = instance_apps(self.inst)
+        apps = workbench_apps(self.inst)
         app = next((a for a in apps if label in (None, a["label"])), None)
         if not app:
             raise GdlError(f"'{self.inst.name}' has no GUI app to put in the menu.")
 
         def q(arg: str) -> str:  # Desktop Entry quoting
             return arg if re.fullmatch(r"[\w@%+=:,./-]+", arg) else '"' + re.sub(r'(["`$\\])', r"\\\1", arg) + '"'
-        cmd = [self.exe(), "run", "--manifest-path", str(self.MANIFEST), "gdl", "-i", self.inst.name, "app", app["label"]]
+        cmd = [self.exe(), "run", "--manifest-path", str(self.MANIFEST), "gdl", "-w", self.inst.name, "app", app["label"]]
         if os.environ.get("GDL_CONFIG"):
             cmd = ["env", f"GDL_CONFIG={os.environ['GDL_CONFIG']}", *cmd]
         entry = self.menu_entry()
@@ -1115,11 +1206,11 @@ class Pixi(Backend):
         entry.write_text("\n".join([
             "[Desktop Entry]", "Type=Application",
             f"Name={app['label']} ({self.inst.name})",
-            f"Comment=geodatalab instance '{self.inst.name}' (pixi env)",
+            f"Comment=geodatalab workbench '{self.inst.name}' (pixi env)",
             "Exec=" + " ".join(q(a).replace("%", "%%") for a in cmd),
             f"Icon={self._app_icon(app)}", "Terminal=false", "StartupNotify=true",
             "Categories=Science;Geography;",
-            f"X-Geodatalab-Checkout={ROOT}", f"X-Geodatalab-Instance={self.inst.name}", ""]), encoding="utf-8")
+            f"X-Geodatalab-Checkout={ROOT}", f"X-Geodatalab-Workbench={self.inst.name}", ""]), encoding="utf-8")
         out(f"Added {app['label']} to the app menu ({entry}).")
         return entry
 
@@ -1130,10 +1221,10 @@ class Pixi(Backend):
             out(f"Removed '{self.inst.name}' from the app menu.")
 
     def app_versions(self) -> dict[str, str]:
-        """{label: installed version} of the instance's GUI apps (from conda-meta)."""
+        """{label: installed version} of the workbench's GUI apps (from conda-meta)."""
         meta = self.prefix() / "conda-meta"
         out: dict[str, str] = {}
-        for app in instance_apps(self.inst):
+        for app in workbench_apps(self.inst):
             for f in sorted(meta.glob(f"{app['package']}-[0-9]*.json")):
                 m = re.match(rf"{re.escape(app['package'])}-([0-9][^-]*)-", f.name)
                 if m:
@@ -1151,7 +1242,7 @@ class Pixi(Backend):
         except json.JSONDecodeError:
             return {}
         newer: dict[str, str] = {}
-        apps = {a["package"]: a["label"] for a in instance_apps(self.inst)}
+        apps = {a["package"]: a["label"] for a in workbench_apps(self.inst)}
         for plats in data.get("environment", {}).values():
             for changes in plats.values():
                 for c in changes:
@@ -1185,5 +1276,5 @@ class Pixi(Backend):
         out(f"Removed pixi environment '{self.inst.env_name}'.")
 
 
-def backend_for(settings: Settings, inst: Instance) -> Backend:
+def backend_for(settings: Settings, inst: Workbench) -> Backend:
     return {"container": Container, "pixi": Pixi}[inst.backend](settings, inst)

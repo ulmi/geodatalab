@@ -1,0 +1,87 @@
+/* fonts: vendored, OFL */
+@font-face { font-family: "Doto"; src: url(../vendor/fonts/Doto.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url(../vendor/fonts/OpenMono-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url(../vendor/fonts/OpenMono-SemiBold.woff2) format("woff2"); font-weight: 600 700; font-display: swap; }
+
+/* gruvbox dark, like the TUI */
+:root {
+  --gb-bg0: #1d2021; --gb-bg1: #282828; --gb-bg2: #32302f; --gb-bg3: #3c3836; --gb-line: #504945;
+  --gb-fg: #ebdbb2; --gb-fg-dim: #a89984; --gb-yellow: #fabd2f; --gb-orange: #fe8019; --gb-aqua: #8ec07c; --gb-blue: #83a598;
+  --color-bg: var(--gb-bg0); --color-text: var(--gb-fg); --strong-color: #fbf1c7; --heading-color: #fbf1c7;
+  --theme-color: var(--gb-yellow); --link-color: var(--gb-yellow);
+  --border-color: var(--gb-line); --sidebar-border-color: var(--gb-line);
+  --sidebar-bg: var(--gb-bg0); --sidebar-link-color: var(--gb-fg-dim); --sidebar-link-color-active: var(--gb-yellow);
+  --sidebar-group-title-color: var(--gb-fg); --sidebar-width: 17rem;
+  --code-bg: var(--gb-bg1); --code-color: var(--gb-orange); --table-row-alt-bg: var(--gb-bg1);
+  --codeblock-keyword: var(--gb-orange); --codeblock-function: var(--gb-aqua); --codeblock-variable: var(--gb-yellow); --codeblock-comment: #7c6f64; --codeblock-punctuation: var(--gb-fg-dim); --codeblock-tag: var(--gb-aqua); --codeblock-selector: var(--gb-yellow); --codeblock-operator: var(--gb-fg-dim);
+  /* fonts: Doto (square dots) for the name and headings, OpenMono code */
+  --f-head: "Doto", ui-monospace, monospace; --f-head-ls: .02em;
+  --f-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-code: "OpenMono", ui-monospace, monospace;
+  --f-brand: "Doto", var(--f-head); --brand-rond: 0;
+  --font-family: var(--f-body); --font-family-mono: var(--f-code);
+  --content-max-width: 84ch;   /* the text column: docsify's 72ch, a little wider */
+}
+body { font-family: var(--f-body); }
+code, pre, kbd { font-family: var(--f-code) !important; }
+.markdown-section h1, .markdown-section h2, .markdown-section h3, .markdown-section h4, .cards strong, .hero-release, .page-toc .t { font-family: var(--f-head); font-weight: 400 !important; font-synthesis: none; letter-spacing: var(--f-head-ls, .03em); }
+.markdown-section h1 { font-size: calc(2.4rem * var(--f-head-scale, 1)); }
+.markdown-section h2 { font-size: calc(1.8rem * var(--f-head-scale, 1)); }
+.markdown-section h3 { font-size: calc(1.35rem * var(--f-head-scale, 1)); }
+.markdown-section h2 { border-bottom: 1px solid var(--gb-line); padding-bottom: .3em; }
+.markdown-section a { color: var(--gb-yellow); }
+.markdown-section pre { border: 1px solid var(--gb-line); border-radius: 6px; }
+.markdown-section table { display: table; width: 100%; }
+.markdown-section th { background: var(--gb-bg2); }
+.app-name, .sidebar .app-name-link { font-family: var(--f-brand); }
+.brand { font-family: var(--f-brand); font-weight: 400; font-synthesis: none; font-size: 1.5rem; color: var(--gb-yellow); letter-spacing: .04em; }
+.sidebar { border-right: 1px solid var(--gb-line); }
+
+/* home */
+.hero { text-align: center; padding: 2rem 0 1rem; }
+.hero-logo { width: 140px; }
+.markdown-section .hero-title { font-family: var(--f-brand); font-weight: 400 !important; font-synthesis: none; font-size: 3.6rem; color: var(--gb-yellow); border: 0; margin: .3em 0 .2em; letter-spacing: .06em; }
+.hero-tag { font-size: 1.15rem; color: var(--gb-fg-dim); }
+.hero-release { display: inline-block; font-family: var(--f-head); color: var(--gb-bg0); background: var(--gb-aqua); padding: .1em .7em; border-radius: 4px; }
+/* a Markdown list, so the links also work on GitHub; the link covers the whole card */
+.markdown-section .cards > ul { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .8rem; margin: 1.5rem 0; }
+.markdown-section .cards li { position: relative; margin: 0; border: 1px solid var(--gb-line); border-radius: 8px; padding: .9rem 1rem; background: var(--gb-bg1); color: var(--gb-fg-dim); font-size: .92em; }
+.markdown-section .cards a { text-decoration: none; }
+.markdown-section .cards a::after { content: ""; position: absolute; inset: 0; }
+.cards br { display: none; }
+.markdown-section .cards li:hover { border-color: var(--gb-yellow); }
+.cards strong { display: block; color: var(--gb-yellow); margin-bottom: .3rem; }
+
+/* film names in the release notes (## v0.6 "Strange Brew"...) */
+.markdown-section h2 .film { font-family: var(--f-brand); font-weight: 400; color: var(--gb-aqua); }
+
+/* right-hand "On this page" */
+.page-toc { position: fixed; top: 4.5rem; right: 1.2rem; width: 12rem; max-height: calc(100vh - 6rem); overflow: auto; font-size: .85rem; border-left: 1px solid var(--gb-line); padding-left: .9rem; }
+.page-toc .t { font-family: var(--f-head); color: var(--gb-fg); margin-bottom: .5rem; text-transform: uppercase; font-size: .75rem; letter-spacing: .1em; }
+.page-toc a { display: block; color: var(--gb-fg-dim); text-decoration: none; padding: .18rem 0; }
+.page-toc a.h3 { padding-left: .8rem; }
+.page-toc a.on { color: var(--gb-yellow); }
+/* the column stays centred; "On this page" only shows where it fits beside it */
+@media (max-width: 1519px) { .page-toc { display: none; } }
+
+
+/* tabs plugin on gruvbox */
+.docsify-tabs { --docsifytabs-tab-color: var(--gb-fg-dim); --docsifytabs-tab-highlight-color: var(--gb-yellow); --docsifytabs-tab-background-color: transparent; --docsifytabs-tab-background-color--active: transparent; --docsifytabs-content-background: transparent; --docsifytabs-border-color: var(--gb-line); }
+/* VT323 and friends draw small: scale the small heading-font bits too */
+.cards strong, .page-toc .t { font-size: calc(1em * var(--f-head-scale, 1)); }
+.hero-release { font-size: calc(1rem * var(--f-head-scale, 1)); }
+.brand { font-size: calc(1.5rem * var(--f-head-scale, 1)); }
+
+/* screenshots */
+.markdown-section img[src*="images/shots/"] { display: block; margin: 1.2rem auto; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.45); max-width: 100%; }
+.markdown-section .hero img { box-shadow: none; }
+.sidebar-nav > ul > li > p, .sidebar-nav .group-title { font-family: var(--f-head); }
+
+/* Doto everywhere a heading font is used: heavy, square dots (ROND 0 = square, 100 = round) */
+.brand, .markdown-section .hero-title, .markdown-section h2 .film,
+.markdown-section h1, .markdown-section h2, .markdown-section h3, .markdown-section h4, .cards strong, .hero-release, .page-toc .t, .sidebar-nav > ul > li > p { font-family: var(--f-brand); font-weight: 900 !important; font-variation-settings: "ROND" var(--brand-rond); letter-spacing: .02em; }
+
+/* sidebar groups fold (collapsibleSidebarGroups): a small marker says so */
+.sidebar-nav .group-toggle::after { content: "▾"; float: right; margin-right: .6rem; color: var(--gb-fg-dim); font-family: var(--f-body); font-weight: 400; }
+.sidebar-nav li.collapse > .group-toggle::after { content: "▸"; }
+.sidebar-nav .group-toggle:hover { color: var(--gb-yellow); }

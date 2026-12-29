@@ -1,11 +1,11 @@
-"""Recipes: an instance's environment as one plain-text TOML file — settings
+"""Recipes: a workbench's environment as one plain-text TOML file — settings
 without machine paths, plus the exact pixi manifest + lock of its env (or the
 image reference for containers). The basis for snapshots and export/import.
 
-An instance either uses the shared env of its profile (root pixi.toml/pixi.lock)
-or owns an env project in .gdl/<instance>/env/ (pixi.toml + pixi.lock with one
+A workbench either uses the shared env of its profile (root pixi.toml/pixi.lock)
+or owns an env project in .gdl/<workbench>/env/ (pixi.toml + pixi.lock with one
 environment, "default"). Owning one means restoring or importing a recipe never
-changes the env of other instances on the same profile."""
+changes the env of other workbenches on the same profile."""
 from __future__ import annotations
 
 import tomllib
@@ -16,7 +16,7 @@ from pathlib import Path
 import tomli_w
 
 from .backends import Pixi, capture
-from .config import ROOT, GdlError, Instance, pixi_env_location, write_pixi_env_location
+from .config import ROOT, GdlError, Workbench, pixi_env_location, write_pixi_env_location
 
 VERSION = 1
 ROOT_MANIFEST = ROOT / "pixi.toml"
@@ -45,7 +45,7 @@ class Recipe:
         texts = {k: body.pop(k) for k in ("manifest", "lock") if k in body}
         settings = body.pop("settings", {})
         data = body.pop("data", [])
-        out = ["# geodatalab recipe — the environment of one instance (no data).\n"
+        out = ["# geodatalab recipe — the environment of one workbench (no data).\n"
                "# Import it in the manager: n → From a recipe file.\n",
                tomli_w.dumps({"version": VERSION, **body}),
                f'data = [{", ".join(_inline(d) for d in data)}]\n' if data else "",
@@ -98,11 +98,11 @@ def _inline(d: dict) -> str:
 env_project = Pixi.own_project
 
 
-def owns_env(inst: Instance) -> bool:
+def owns_env(inst: Workbench) -> bool:
     return (env_project(inst) / "pixi.toml").exists()
 
 
-def write_env_project(inst: Instance, manifest: str, lock: str) -> Path:
+def write_env_project(inst: Workbench, manifest: str, lock: str) -> Path:
     """Give `inst` its own env project (replacing any previous one). Build installs it."""
     d = env_project(inst)
     d.mkdir(parents=True, exist_ok=True)
@@ -140,7 +140,7 @@ def env_manifest(env: str, name: str, root: dict | None = None) -> str:
         doc["target"] = targets
     if pypi:
         doc["pypi-dependencies"] = pypi
-    return (f"# geodatalab env of instance '{name}' (from profile env '{env}').\n"
+    return (f"# geodatalab env of workbench '{name}' (from profile env '{env}').\n"
             "# Managed by the geodatalab manager; edit with care.\n" + tomli_w.dumps(doc))
 
 
@@ -187,7 +187,7 @@ def extract_lock(text: str, env: str) -> str:
                            *(l for b in pkgs for l in b)])
 
 
-def capture_env(inst: Instance) -> tuple[str, str]:
+def capture_env(inst: Workbench) -> tuple[str, str]:
     """(manifest, lock) of the env `inst` runs on — its own project, or its
     profile's env extracted from the shared root project."""
     if owns_env(inst):
@@ -199,7 +199,7 @@ def capture_env(inst: Instance) -> tuple[str, str]:
             extract_lock(ROOT_LOCK.read_text(encoding="utf-8"), inst.env_name))
 
 
-def capture_recipe(inst: Instance, label: str = "") -> Recipe:
+def capture_recipe(inst: Workbench, label: str = "") -> Recipe:
     if inst.is_service:
         raise GdlError("Services have no environment to capture (their image is in the settings).")
     r = Recipe(name=inst.name, settings={k: getattr(inst, k) for k in PORTABLE if getattr(inst, k) != ""},
@@ -215,7 +215,7 @@ def capture_recipe(inst: Instance, label: str = "") -> Recipe:
 
 # ── export / import ────────────────────────────────────────────────────────────
 
-def export_recipe(inst: Instance, path: Path, label: str = "") -> Path:
+def export_recipe(inst: Workbench, path: Path, label: str = "") -> Path:
     path = path.expanduser()
     if path.is_dir():
         path = path / f"{inst.name}.gdlenv.toml"
@@ -234,9 +234,9 @@ def profile_note(profile: str) -> str:
 
 
 def import_recipe(settings, recipe: Recipe, name: str, workspace: str,
-                  data_paths: dict[str, str] | None = None) -> Instance:
-    """Create instance `name` from `recipe`. Data folders get the paths given
-    (a folder without a path is skipped). pixi: the instance gets its own env
+                  data_paths: dict[str, str] | None = None) -> Workbench:
+    """Create workbench `name` from `recipe`. Data folders get the paths given
+    (a folder without a path is skipped). pixi: the workbench gets its own env
     project with the recipe's exact lock — Build installs it. A pixi recipe needs
     no profile this checkout knows: its lock is the whole environment (profile_note)."""
     import dataclasses
@@ -254,7 +254,7 @@ def import_recipe(settings, recipe: Recipe, name: str, workspace: str,
     paths = data_paths or {}
     data = [DataDir(d["name"], str(Path(paths[d["name"]]).expanduser()), bool(d.get("ro")))
             for d in recipe.data if paths.get(d["name"], "").strip()]
-    inst = settings.new_instance(name)
+    inst = settings.new_workbench(name)
     if s["backend"] == "pixi":  # the env first: the front ends offered come from it
         write_env_project(dataclasses.replace(inst, profile=s.get("profile", inst.profile)),
                           recipe.manifest, recipe.lock)

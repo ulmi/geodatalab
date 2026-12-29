@@ -1,5 +1,5 @@
-"""Disk space: what deleting an instance removes, and what the cleaner can free
-without touching anything an instance needs. Workspace and data folders are
+"""Disk space: what deleting a workbench removes, and what the cleaner can free
+without touching anything a workbench needs. Workspace and data folders are
 never touched. Sizes are best effort (None = unknown)."""
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from typing import Callable
 
 from .backends import Container, Out, Pixi, backend_for, capture, detect_runtime, run
 from . import config
-from .config import GdlError, Instance, Settings
+from .config import GdlError, Workbench, Settings
 from .monitor import parse_size
 from .render import image, remove_state
 
@@ -61,16 +61,16 @@ def _image_size(rt: str, ref: str) -> int | None:
         return None
 
 
-def _workbenches(settings: Settings, backend: str, skip: str = "") -> list[Instance]:
+def _workbenches(settings: Settings, backend: str, skip: str = "") -> list[Workbench]:
     return [i for n in settings.names() if n != skip
             for i in [settings.get(n)] if not i.is_service and i.backend == backend]
 
 
-# ── deleting an instance ───────────────────────────────────────────────────────
+# ── deleting a workbench ───────────────────────────────────────────────────────
 
-def instance_files(settings: Settings, inst: Instance) -> tuple[list[Item], list[str]]:
+def workbench_files(settings: Settings, inst: Workbench) -> tuple[list[Item], list[str]]:
     """(what deleting `inst` removes besides its settings, what is kept because
-    another instance shares it)."""
+    another workbench shares it)."""
     items, kept = [], []
     items.append(Item("Generated state", f"{inst.state_dir} (logs, links, compose files, snapshots)",
                       du(inst.state_dir) if inst.state_dir.exists() else 0, lambda out: None))
@@ -79,7 +79,7 @@ def instance_files(settings: Settings, inst: Instance) -> tuple[list[Item], list
         pass  # no Podman/Docker here: there is no container, image or volume to remove
     elif inst.is_service and inst.storage:  # its data is in a folder of yours: that stays
         items.append(Item("Container", inst.container_name, None, lambda out: be.clean(out)))
-        kept.append(f"database folder {inst.storage} (yours: point a new instance at it to use it again)")
+        kept.append(f"database folder {inst.storage} (yours: point a new workbench at it to use it again)")
     elif inst.is_service:
         vol = f"{inst.container_name}-data"
         items.append(Item("Container and data volume", f"{vol} — all data stored in this service",
@@ -88,7 +88,7 @@ def instance_files(settings: Settings, inst: Instance) -> tuple[list[Item], list
         from .snapshots import images
         rt, ref = _runtime(), image(inst)
         if snaps := [s for s in images(inst) if s != ref]:
-            items.append(Item(f"Snapshot images ({len(snaps)})", ", ".join(snaps), None,
+            items.append(Item(f"Snapshot and undo images ({len(snaps)})", ", ".join(snaps), None,
                               lambda out, snaps=snaps: [run([rt, "rmi", s], out) for s in snaps]))
         users = [i.name for i in _workbenches(settings, "container", inst.name) if image(i) == ref]
         if users:
@@ -112,7 +112,7 @@ def instance_files(settings: Settings, inst: Instance) -> tuple[list[Item], list
     return items, kept
 
 
-def delete_instance(settings: Settings, name: str, out: Out, keep_files: bool = False) -> None:
+def delete_workbench(settings: Settings, name: str, out: Out, keep_files: bool = False) -> None:
     inst = settings.get(name)
     be = backend_for(settings, inst)
     if be.is_running():
@@ -125,17 +125,69 @@ def delete_instance(settings: Settings, name: str, out: Out, keep_files: bool = 
             except GdlError:
                 pass
     else:
-        for item in instance_files(settings, inst)[0]:
+        for item in workbench_files(settings, inst)[0]:
             try:
                 item.action(out)
-            except GdlError as e:  # e.g. a container of another checkout: report, still forget the instance
+            except GdlError as e:  # e.g. a container of another checkout: report, still forget the workbench
                 out(f"Could not remove {item.label}: {e}")
-    be.remove_from_menu(out)  # a menu entry of a gone instance would only fail
+    be.remove_from_menu(out)  # a menu entry of a gone workbench would only fail
     if not keep_files:
         remove_state(inst)
-    elif inst.state_dir.exists():  # out of the way of a new instance with this name; Free space lists it
+    elif inst.state_dir.exists():  # out of the way of a new workbench with this name; Free space lists it
         inst.state_dir.rename(inst.state_dir.with_name(f"{name}.deleted-{datetime.now():%Y%m%d-%H%M%S}"))
-    settings.remove_instance(name)
+    settings.remove_workbench(name)
+    for other in settings.names():  # QGIS workbenches that took their GRASS from it
+        if settings.get(other).grass_from == name:
+            settings.update(settings.get(other), grass_from="")
+            out(f"'{other}' took its GRASS tools from '{name}': off now (Settings → GRASS tools in QGIS).")
+
+
+def uninstall(settings: Settings, out: Out) -> None:
+    """Everything geodatalab made, for the installer's --uninstall: stops what runs, deletes
+    every workbench like Delete does (its env, image, service volume, snapshots, menu entry),
+    then the checkout's own environments and old env folders. Workspace, data and database
+    folders of yours are never touched. Refuses while a GUI app is open (it's your window).
+    Not a gdl command on purpose: nothing an agent could run by accident."""
+    names = settings.names() if settings.exists else []
+    inside = []  # folders of yours inside the checkout would go with it: refuse instead
+    for n in names:
+        w = settings.get(n)
+        for p in [w.workspace, w.storage, *(d.path for d in w.data)]:
+            if p and Path(p).expanduser().resolve().is_relative_to(config.ROOT):
+                inside.append(f"{n}: {p}")
+    if inside:
+        raise GdlError("These folders of yours are inside geodatalab's folder, which the uninstall "
+                       "deletes. Move them out first (and point the workbenches at the new place):\n  "
+                       + "\n  ".join(inside))
+    open_apps = [n for n in names if backend_for(settings, settings.get(n)).apps_running()]
+    if open_apps:
+        raise GdlError(f"Close the GUI apps of {', '.join(open_apps)} first, then run this again.")
+    from .manage import stop_all
+    stop_all(settings, names, out)
+    for name in names:
+        out(f"Deleting the workbench '{name}' ...")
+        try:
+            delete_workbench(Settings(settings.path), name, out)
+        except GdlError as e:
+            out(f"  {name}: {e}")
+    stale = config.STATE_ROOT / "old-pixi-envs"
+    for line in (stale.read_text().splitlines() if stale.exists() else []):
+        if line.strip() and Path(line.strip()).is_dir():
+            remove_env_dir(Path(line.strip()))
+    try:  # the shared network; fails quietly when something else still uses it
+        subprocess.run([detect_runtime()[0], "network", "rm", "geodatalab"], capture_output=True)
+    except GdlError:  # no Podman or Docker: nothing to remove
+        pass
+    out("Removing the manager's environments ...")
+    subprocess.run([Pixi.exe(), "clean", "--manifest-path", str(config.ROOT / "pixi.toml")], capture_output=True)
+
+
+def uninstall_main() -> None:
+    """What install.sh / install.ps1 --uninstall run: plain messages, no traceback."""
+    try:
+        uninstall(Settings(), lambda line: print(f"   {line}", flush=True))
+    except GdlError as e:
+        sys.exit("\n".join(f"   {line}" for line in str(e).splitlines()))
 
 
 # ── the cleaner ────────────────────────────────────────────────────────────────
@@ -170,13 +222,13 @@ def reclaimable(settings: Settings) -> list[Item]:
     except (OSError, ValueError, KeyError, GdlError, subprocess.SubprocessError):
         pass
 
-    # pixi envs no instance uses (the manager's own 'default' env always stays)
+    # pixi envs no workbench uses (the manager's own 'default' env always stays)
     used = {i.env_name for i in insts if not i.is_service and i.backend == "pixi"
             and not Pixi(settings, i).owns_env()}
     envs_dir = Pixi.envs_dir()  # .pixi/envs, or elsewhere with detached-environments
     for env in sorted(p.name for p in envs_dir.iterdir()) if envs_dir.is_dir() else []:
         if env != "default" and env not in used:
-            items.append(Item(f"Unused pixi env {env}", f"{envs_dir / env} · no instance uses it; "
+            items.append(Item(f"Unused pixi env {env}", f"{envs_dir / env} · no workbench uses it; "
                               "Build recreates it", du(envs_dir / env, unique=True),
                               lambda out, env=env: run([Pixi.exe(), "clean", "--manifest-path",
                                                         str(Pixi.MANIFEST), "-e", env], out,
@@ -194,7 +246,7 @@ def reclaimable(settings: Settings) -> list[Item]:
                               "nothing runs from there now", du(d, unique=True),
                               lambda out, d=d: remove_env_dir(d), approx=True))
 
-    # generated state of instances that no longer exist (e.g. deleted before this cleaner)
+    # generated state of workbenches that no longer exist (e.g. deleted before this cleaner)
     state_root = config.STATE_ROOT  # looked up at call time (tests patch it)
     uv = state_root / "uv-cache"
     if uv.is_dir() and (size := du(uv)):
@@ -204,10 +256,10 @@ def reclaimable(settings: Settings) -> list[Item]:
         name = d.name
         if d.is_dir() and name not in names and name != "uv-cache":
             label = name.partition(".deleted-")[0]
-            items.append(Item(f"Leftover files of deleted instance '{label}'", str(d), du(d),
-                              lambda out, name=name: remove_state(Instance(name=name))))
+            items.append(Item(f"Leftover files of deleted workbench '{label}'", str(d), du(d),
+                              lambda out, name=name: remove_state(Workbench(name=name))))
 
-    # big Jupyter logs of stopped pixi instances
+    # big Jupyter logs of stopped pixi workbenches
     for i in insts:
         log = i.state_dir / "jupyter.log"
         if log.exists() and log.stat().st_size > 1 << 20 and not backend_for(settings, i).is_running():
@@ -224,7 +276,7 @@ def reclaimable(settings: Settings) -> list[Item]:
             ref, _, size = line.partition("|")
             ref = ref.removeprefix("localhost/")
             if ref and ref not in used_imgs and not ref.endswith(":<none>"):
-                items.append(Item(f"Unused image {ref}", "no instance uses this tag; Build recreates it",
+                items.append(Item(f"Unused image {ref}", "no workbench uses this tag; Build recreates it",
                                   parse_size(size) or None,
                                   lambda out, ref=ref: run([rt, "rmi", ref], out), default=False))
         dangling = sum(parse_size(s) for s in capture(

@@ -57,15 +57,35 @@ def cgroup_usec() -> int | None:
     return None
 
 
-def _listing(root: int | None) -> list[psutil.Process]:
-    if root is None:  # every process but this probe (and the exec that started it)
+def marked(key: str, value: str) -> list[int]:
+    """Pids of this user's processes whose environment has key=value (e.g. GDL_ROOT: every
+    process started from a workbench — front end, shell, `gdl exec`, GUI app — inherits it)."""
+    skip = {os.getpid()}
+    pids = []
+    for p in psutil.process_iter():
+        if p.pid in skip:
+            continue
+        try:
+            if p.environ().get(key) == value:
+                pids.append(p.pid)
+        except (psutil.Error, OSError):  # other users' processes, zombies, races
+            pass
+    return pids
+
+
+def _listing(roots: list[int] | None) -> list[psutil.Process]:
+    if roots is None:  # every process but this probe (and the exec that started it)
         skip = {os.getpid(), os.getppid()}
         return [p for p in psutil.process_iter() if p.pid not in skip]
-    try:
-        top = psutil.Process(root)
-        return [top, *top.children(recursive=True)]
-    except psutil.Error:
-        return []
+    seen: dict[int, psutil.Process] = {}
+    for root in roots:  # each root's tree; trees that nest are listed once
+        try:
+            top = psutil.Process(root)
+            for p in (top, *top.children(recursive=True)):
+                seen.setdefault(p.pid, p)
+        except psutil.Error:
+            pass
+    return list(seen.values())
 
 
 def _busy(p: psutil.Process) -> float:
@@ -73,10 +93,11 @@ def _busy(p: psutil.Process) -> float:
     return t.user + t.system + getattr(t, "children_user", 0.0) + getattr(t, "children_system", 0.0)
 
 
-def snapshot(root: int | None = None, interval: float = 0.5, cgroup: bool | None = None) -> dict:
-    """root: pid whose tree to watch (pixi), or None for every process (container).
+def snapshot(root: int | list[int] | None = None, interval: float = 0.5, cgroup: bool | None = None) -> dict:
+    """root: pid (or pids) whose trees to watch (pixi), or None for every process (container).
     cgroup: use the cgroup counter for the total (default: when root is None)."""
     cgroup = root is None if cgroup is None else cgroup
+    root = [root] if isinstance(root, int) else root
     before: dict[int, tuple[float, float, int]] = {}  # pid -> (create_time, cpu seconds, ppid)
     for p in _listing(root):
         try:
@@ -96,7 +117,7 @@ def snapshot(root: int | None = None, interval: float = 0.5, cgroup: bool | None
                 # started during the interval (or pid reused): all of its time is new
                 d = busy - prev[1] if prev and prev[0] == created else busy
                 cmd = p.cmdline()
-                if TAG in cmd:  # another monitor's probe: not the instance's work
+                if TAG in cmd:  # another monitor's probe: not the workbench's work
                     probes += d
                     continue
                 delta[p.pid] = d

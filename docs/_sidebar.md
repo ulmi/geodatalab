@@ -1,0 +1,40 @@
+- Start
+  - [Home](/)
+  - [Get started](/get-started.md)
+- The manager
+  - [Tour](/guide/manager.md)
+  - [Workbenches](/guide/workbenches.md)
+  - [Overview and Monitor](/guide/overview-monitor.md)
+  - [History and undo](/guide/history.md)
+  - [Free space and updates](/guide/maintenance.md)
+- Environments
+  - [Profiles](/guide/profiles.md)
+  - [Your own packages](/guide/packages.md)
+  - [Reproducibility](/guide/reproducibility.md)
+  - [Backends](/guide/backends.md)
+- Working
+  - [Workspace and data](/guide/folders.md)
+  - [GUI apps: QGIS, GRASS](/guide/gui-apps.md)
+  - [Services: PostGIS](/guide/services.md)
+  - [Terminal tools](/guide/terminal-tools.md)
+  - [The settings file](/guide/settings.md)
+- From code
+  - [Command line](/code/cli.md)
+  - [Scripts and agents](/code/agents.md)
+- Use cases
+  - [All use cases](/use-cases/README.md)
+  - [Try a package](/use-cases/try-a-package.md)
+  - [Park a project](/use-cases/park-a-project.md)
+  - [PostGIS for a project](/use-cases/postgis.md)
+  - [QGIS + GRASS tools](/use-cases/qgis-grass.md)
+  - [Work with a coding agent](/use-cases/agent.md)
+  - [On a remote machine](/use-cases/remote.md)
+  - [Every building in a city](/use-cases/buildings.md)
+  - [Lidar to a CHM](/use-cases/lidar.md)
+  - [Road networks from OSM](/use-cases/roads.md)
+  - [Satellite imagery (STAC)](/use-cases/stac.md)
+- Project
+  - [Releases](/project/releases.md)
+  - [Roadmap](/project/roadmap.md)
+  - [Development](/project/development.md)
+  - [Credits](/project/credits.md)

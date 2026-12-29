@@ -1,18 +1,18 @@
 # Service template: PostgreSQL + PostGIS.
 #
 # A template describes a ready-made container. `pixi run gdl` → n (new
-# instance) → pick it. The instance's own settings (image, port, env,
+# workbench) → pick it. The workbench's own settings (image, port, env,
 # shm_size) live in geodatalab.toml and override what is here.
 # Your own templates: drop a .toml like this one in templates.d/ (not committed).
 #
-# Placeholders: {ENV_VAR} = the instance's environment, {host}/{port} =
+# Placeholders: {ENV_VAR} = the workbench's environment, {host}/{port} =
 # where it is reached (localhost:<host port> from your machine, or
-# <instance name>:<container port> from a container workbench).
+# <workbench name>:<container port> from a container workbench).
 
 name = "PostGIS"
 description = "PostgreSQL + PostGIS database"
 port = 5432                          # port inside the container (host port: first free from here)
-# Persistent data: a named volume geodatalab-<instance>-data, or a folder of yours (wizard / Settings:
+# Persistent data: a named volume geodatalab-<workbench>-data, or a folder of yours (wizard / Settings:
 # "Database folder"). PostgreSQL 18 moved it one level up in the official images.
 volume = "/var/lib/postgresql/data"
 volume_since = { 18 = "/var/lib/postgresql" }
@@ -22,7 +22,7 @@ shm_size = "1g"                      # Docker's default 64 MB is too small for p
 health = "pg_isready -h 127.0.0.1 -U {POSTGRES_USER} -d {POSTGRES_DB}"
 shell = ["psql", "-U", "{POSTGRES_USER}", "-d", "{POSTGRES_DB}"]
 url = "postgresql://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}/{POSTGRES_DB}"
-secrets = ["POSTGRES_PASSWORD"]      # generated per instance, stored in geodatalab.toml
+secrets = ["POSTGRES_PASSWORD"]      # generated per workbench, stored in geodatalab.toml
 
 # Versions offered in the wizard (the first is the default); {version} in the images below.
 # Any other tag: Settings → Image. postgis/postgis publishes amd64 images only (on Apple

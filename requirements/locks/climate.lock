@@ -9,7 +9,7 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
     # via
-    #   httpx
+    #   httpx2
     #   jupyter-server
     #   jupyter-ydoc
     #   pycrdt
@@ -25,7 +25,7 @@ arrow==1.4.0
     # via isoduration
 asttokens==3.0.2
     # via stack-data
-async-lru==2.4.0
+async-lru==2.5.0
     # via jupyterlab
 attrs==26.1.0
     # via
@@ -39,8 +39,6 @@ babel==2.19.0
     # via jupyterlab-server
 beautifulsoup4==4.15.0
     # via nbconvert
-bleach==6.4.0
-    # via nbconvert
 bokeh==3.10.2
     # via -r requirements/climate.txt
 branca==0.8.2
@@ -52,8 +50,6 @@ cartopy==0.26.0
     # via -r requirements/climate.txt
 certifi==2026.11.20
     # via
-    #   httpcore
-    #   httpx
     #   netcdf4
     #   pyogrio
     #   pyproj
@@ -67,7 +63,7 @@ cffi==2.1.1
     #   eccodes
 cfgrib==0.9.15.1
     # via -r requirements/climate.txt
-cftime==1.6.6.1
+cftime==1.6.7
     # via netcdf4
 charset-normalizer==3.5.3
     # via requests
@@ -96,19 +92,19 @@ cycler==0.12.1
     # via matplotlib
 dask==2026.11.0
     # via -r requirements/climate.txt
-debugpy==1.8.22
+debugpy==1.8.23
     # via ipykernel
 defusedxml==0.7.1
     # via nbconvert
-docutils==0.23
+docutils==0.23.2
     # via marimo
 donfig==0.8.1.post1
     # via zarr
-eccodes==2.50.1
+eccodes==2.51.0
     # via cfgrib
-eccodeslib==2.50.0.34
+eccodeslib==2.50.2.38
     # via eccodes
-eckitlib==2.5.0.34
+eckitlib==2.5.1.38
     # via eccodeslib
 executing==2.3.0
     # via stack-data
@@ -130,24 +126,24 @@ fsspec==2026.9.0
     # via dask
 gast==0.7.0
     # via py2vega
-geopandas==1.2.0
+geopandas==1.2.1
     # via -r requirements/climate.txt
-google-crc32c==1.9.0
+google-crc32c==1.9.1
     # via zarr
 h11==0.16.0
     # via
-    #   httpcore
+    #   httpcore2
     #   uvicorn
 h5py==3.16.0
     # via -r requirements/climate.txt
-httpcore==1.0.9
-    # via httpx
-httpx==0.29.0
+httpcore2==2.18.2
+    # via httpx2
+httpx2==2.18.2
     # via jupyterlab
-idna==3.20
+idna==3.22
     # via
     #   anyio
-    #   httpx
+    #   httpx2
     #   jsonschema
     #   requests
 ipykernel==7.4.0
@@ -160,7 +156,7 @@ ipython==9.19.1
     # via
     #   ipykernel
     #   ipywidgets
-ipython-pygments-lexers==1.1.1
+ipython-pygments-lexers==1.2.0
     # via ipython
 ipywidgets==8.1.9
     # via
@@ -170,7 +166,7 @@ isoduration==20.11.0
     # via jsonschema
 itsdangerous==2.2.0
     # via marimo
-jedi==0.20.1
+jedi==0.20.2
     # via
     #   ipython
     #   marimo
@@ -185,7 +181,7 @@ jinja2==3.1.6
     #   nbconvert
 json5==0.17.3
     # via jupyterlab-server
-jsonpointer==3.12
+jsonpointer==3.13
     # via jsonschema
 jsonschema==4.26.0
     # via
@@ -195,7 +191,7 @@ jsonschema==4.26.0
     #   nbformat
 jsonschema-specifications==2025.9.1
     # via jsonschema
-jupyter-builder==1.3.1
+jupyter-builder==1.4.0
     # via jupyterlab
 jupyter-client==8.10.0
     # via
@@ -231,7 +227,7 @@ jupyter-leaflet==0.20.0
     # via ipyleaflet
 jupyter-lsp==2.3.1
     # via jupyterlab
-jupyter-server==2.21.1
+jupyter-server==2.21.3
     # via
     #   jupyter-lsp
     #   jupyter-server-fileid
@@ -254,26 +250,26 @@ jupyter-ydoc==4.2.1
     #   jupytergis-core
     #   jupytergis-lab
     #   jupytergis-qgis
-jupytergis==0.18.7
+jupytergis==0.19.0
     # via -r requirements/climate.txt
-jupytergis-core==0.18.7
+jupytergis-core==0.19.0
     # via
     #   jupytergis
     #   jupytergis-lab
-jupytergis-lab==0.18.7
+jupytergis-lab==0.19.0
     # via
     #   jupytergis
     #   jupytergis-qgis
-jupytergis-qgis==0.18.7
+jupytergis-qgis==0.19.0
     # via jupytergis
-jupyterlab==4.6.6
+jupyterlab==4.7.0
     # via
     #   -r requirements/climate.txt
     #   jupyter-collaboration
     #   jupytergis
 jupyterlab-pygments==0.3.0
     # via nbconvert
-jupyterlab-server==2.28.1
+jupyterlab-server==2.29.0
     # via jupyterlab
 jupyterlab-tour==4.1.0
     # via jupytergis
@@ -285,7 +281,7 @@ lark==1.3.1
     # via rfc3987-syntax
 locket==1.0.0
     # via partd
-marimo==0.26.0
+marimo==0.26.1
     # via -r requirements/climate.txt
 markdown==3.11.4
     # via
@@ -312,17 +308,17 @@ metpy==1.7.1
     # via -r requirements/climate.txt
 mistune==3.4.0
     # via nbconvert
-msgspec==0.22.0
+msgspec==0.23.0
     # via
     #   marimo
     #   zarr
-narwhals==2.29.0
+narwhals==2.31.0
     # via
     #   bokeh
     #   marimo
 nbclient==0.11.0
     # via nbconvert
-nbconvert==7.17.2
+nbconvert==7.18.0
     # via jupyter-server
 nbformat==5.11.1
     # via
@@ -331,11 +327,11 @@ nbformat==5.11.1
     #   nbconvert
 nest-asyncio2==1.7.4
     # via ipykernel
-netcdf4==1.7.5.1.post1
+netcdf4==1.7.6
     # via -r requirements/climate.txt
 notebook-shim==0.2.4
     # via jupyterlab
-numcodecs==0.17.1
+numcodecs==0.18.0
     # via zarr
 numpy==2.5.5
     # via
@@ -378,11 +374,12 @@ packaging==26.4
     #   matplotlib
     #   nbconvert
     #   netcdf4
+    #   numcodecs
     #   pooch
     #   pyogrio
     #   xarray
     #   zarr
-pandas==3.1.1
+pandas==3.1.2
     # via
     #   geopandas
     #   metpy
@@ -390,7 +387,7 @@ pandas==3.1.1
     #   xarray
 pandocfilters==1.5.1
     # via nbconvert
-parso==0.8.7
+parso==0.8.8
     # via jedi
 partd==1.4.2
     # via dask
@@ -404,14 +401,14 @@ pillow==13.0.0
     #   matplotlib
 pint==0.26.2
     # via metpy
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via
     #   jupyter-core
     #   pint
     #   pooch
 pooch==1.9.0
     # via metpy
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via jupyter-server
 prompt-toolkit==3.0.53
     # via ipython
@@ -446,7 +443,7 @@ pydantic==2.14.4
     # via jupytergis-lab
 pydantic-core==2.50.5
     # via pydantic
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   ipython
     #   ipython-pygments-lexers
@@ -458,7 +455,7 @@ pyogrio==0.13.0
     # via
     #   geopandas
     #   rasterstats
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   matplotlib
     #   rasterio
@@ -468,7 +465,7 @@ pyproj==3.8.0
     #   geopandas
     #   metpy
     #   rioxarray
-pyshp==3.1.9
+pyshp==3.2.0
     # via cartopy
 python-dateutil==4.0.0
     # via
@@ -478,9 +475,9 @@ python-dateutil==4.0.0
     #   pandas
 python-json-logger==4.2.0
     # via jupyter-events
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via marimo
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   bokeh
     #   dask
@@ -499,7 +496,7 @@ rasterio==1.5.2
     #   -r requirements/climate.txt
     #   rasterstats
     #   rioxarray
-rasterstats==0.21.0
+rasterstats==0.23.0
     # via -r requirements/climate.txt
 reacttrs==0.2.1
     # via ypywidgets
@@ -524,7 +521,7 @@ rfc3986-validator==0.1.1
     #   jupyter-events
 rfc3987-syntax==1.1.0
     # via jsonschema
-rioxarray==0.25.1
+rioxarray==0.25.3
     # via -r requirements/climate.txt
 rpds-py==2026.9.1
     # via
@@ -549,27 +546,25 @@ simplejson==4.3.0
     # via rasterstats
 six==1.17.0
     # via rfc3339-validator
-soupsieve==4.1.3
+soupsieve==4.1.6
     # via beautifulsoup4
 sqlite-anyio==0.2.10
     # via pycrdt-store
 stack-data==0.6.3
     # via ipython
-starlette==1.10.0
+starlette==1.11.2
     # via marimo
-terminado==0.18.1
+terminado==0.19.0
     # via
     #   jupyter-server
     #   jupyter-server-terminals
-tinycss2==1.5.1
-    # via bleach
 tomlkit==0.15.3
     # via marimo
 toolz==1.2.0
     # via
     #   dask
     #   partd
-tornado==6.6.1
+tornado==6.6.2
     # via
     #   bokeh
     #   ipykernel
@@ -597,6 +592,12 @@ traitlets==5.16.1
     #   traittypes
 traittypes==0.2.3
     # via ipyleaflet
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+turbohtml==1.17.5
+    # via nbconvert
 typing-extensions==4.16.0
     # via
     #   anyio
@@ -619,27 +620,23 @@ tzdata==2026.6
     #   python-dateutil
 uri-template==1.3.0
     # via jsonschema
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
-uvicorn==0.54.0
+uvicorn==0.58.0
     # via marimo
-wcwidth==0.9.5
+wcwidth==0.9.6
     # via prompt-toolkit
 webcolors==25.10.0
     # via
     #   jsonschema
     #   jupytergis-core
-webencodings==0.6.1
-    # via
-    #   bleach
-    #   tinycss2
 websocket-client==1.9.2
     # via jupyter-server
 websockets==17.4
     # via marimo
 widgetsnbextension==4.0.16
     # via ipywidgets
-xarray==2026.9.0
+xarray==2026.12.0
     # via
     #   -r requirements/climate.txt
     #   cf-xarray
@@ -654,5 +651,5 @@ yjs-widgets==0.6.0
     # via jupytergis-lab
 ypywidgets==0.9.9
     # via jupytergis-lab
-zarr==3.4.2
+zarr==3.5.0
     # via -r requirements/climate.txt

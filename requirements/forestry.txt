@@ -26,7 +26,7 @@ whitebox-workflows
 laspy
 lazrs
 pyforestscan
-detectree
+detectree>=0.9
 pysheds
 xarray-spatial
 pytopocomplexity

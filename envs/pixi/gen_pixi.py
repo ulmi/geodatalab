@@ -50,6 +50,7 @@ ONLY_ON = {
 # conda-forge packages missing on some platforms that a profile can do without:
 # added only where they exist (unlike ONLY_ON, the profile keeps all platforms)
 TARGET_ONLY = {
+    # win-64 has chafa since 2026 but it pins an older libjxl/pcre2/libglib than any gdal there (2026-12-24)
     "chafa": ["linux-64", "osx-arm64"],  # viewinline falls back to a message without it
     "duckdb-cli": ["linux-64", "osx-arm64"],  # no win-64 build; Python duckdb + extensions still work there
 }

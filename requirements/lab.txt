@@ -1,5 +1,5 @@
 # GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
-# lab: kitchen + GRASS GIS + SAGA GIS
+# lab: kitchen + GRASS GIS + SAGA GIS + netCDF4/h5py
 geopandas
 rasterio
 rioxarray

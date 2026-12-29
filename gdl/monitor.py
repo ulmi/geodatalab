@@ -1,4 +1,4 @@
-"""Data behind the TUI's Monitor tab: CPU/memory of an instance (its pixi env's
+"""Data behind the TUI's Monitor tab: CPU/memory of a workbench (its pixi env's
 processes or its container — nothing else on the machine), its processes, and which
 notebook each Jupyter kernel belongs to — plus the braille ("dot matrix") graphs."""
 from __future__ import annotations
@@ -19,7 +19,7 @@ from .backends import Backend, Container, Pixi
 PROBE = Path(__file__).with_name("probe.py")
 HISTORY = 300   # samples kept per series (10 min at the 2 s poll); graphs show what fits
 BACKGROUND = 20.0  # % CPU of a kernel's tree that counts as working while Jupyter says idle
-CPU_EASE = 0.35    # instance CPU (graph + label) eases toward each sample: blips stay small,
+CPU_EASE = 0.35    # workbench CPU (graph + label) eases toward each sample: blips stay small,
                    # real load still shows within a few samples (tables keep raw numbers)
 
 
@@ -67,7 +67,7 @@ def sessions(port: int, token: str) -> dict[str, dict]:
 
 
 class Monitor:
-    """Keeps a short history per instance; sample() is blocking (run it in a worker)."""
+    """Keeps a short history per workbench; sample() is blocking (run it in a worker)."""
 
     def __init__(self) -> None:
         self.cpu: dict[str, deque] = {}
@@ -79,18 +79,19 @@ class Monitor:
 
     def sample(self, be: Backend) -> Sample:
         inst = be.inst
-        if not be.is_running():
+        roots = self._roots(be) if isinstance(be, Pixi) else []
+        if not (be.is_running() or roots):
             s = Sample(note="Not running.")
         elif inst.is_service:
             s = self._stats(be)
         else:
-            s = self._probe(be)
+            s = self._probe(be, roots)
             if s.cpu < 0:  # no cgroup total (pixi): the tree's sum
                 s.cpu = sum(p["cpu"] for p in s.procs)
             s.rss = sum(p["rss"] for p in s.procs)
             if inst.frontend == "jupyterlab":  # notebooks come from Jupyter's API
                 s.kernels = self._kernels(be, s.procs)
-        s.running = be.is_running()
+        s.running = be.is_running() or bool(roots)
         if not s.running:
             self.cpu.pop(inst.name, None)
             self.mem.pop(inst.name, None)
@@ -102,11 +103,20 @@ class Monitor:
             self.mem.setdefault(inst.name, deque(maxlen=HISTORY)).append(s.rss)
         return s
 
-    def _probe(self, be: Backend) -> Sample:
+    @staticmethod
+    def _roots(be: Pixi) -> list[int]:
+        """The pixi workbench's processes: its front end plus everything that carries its
+        GDL_ROOT (shells, `gdl exec`, GUI apps, scripts started from them) — not only Jupyter's tree."""
+        from .probe import marked
+        pid = be._pid()
+        pids = marked("GDL_ROOT", str(be.inst.state_dir / "root"))
+        return sorted({*pids, *([pid] if pid and psutil.pid_exists(pid) else [])})
+
+    def _probe(self, be: Backend, roots: list[int] | None = None) -> Sample:
         try:
             if isinstance(be, Pixi):
                 from .probe import snapshot
-                data = snapshot(be._pid())
+                data = snapshot(roots or [])
             else:
                 r = subprocess.run([be.rt, "exec", "-i", be.inst.container_name, "python3", "-", "gdl-probe"],
                                    input=PROBE.read_text(), capture_output=True, text=True, timeout=10)
@@ -185,7 +195,7 @@ def braille(values: list[float], width: int, height: int, top: float, style: str
     """A filled area graph of the newest values, 2 samples per character and 4 dot
     rows per line. `top` = the value of a full column. Rows are coloured by height,
     or all in `style`. min_dot: every sample shows at least one dot, zero included —
-    a running instance always has a visible floor (300 MB of 50 GB, an idle 0 % CPU);
+    a running workbench always has a visible floor (300 MB of 50 GB, an idle 0 % CPU);
     the empty stretch before the history starts stays blank."""
     width, height = max(1, width), max(1, height)
     vals = values[-2 * width:]

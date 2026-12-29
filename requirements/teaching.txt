@@ -1,5 +1,5 @@
 # GENERATED from requirements/profiles.toml by envs/pixi/gen_pixi.py — do not edit
-# teaching: Light: JupyterLab + Python GIS + maps, quick to install on any laptop
+# teaching: Classroom: JupyterLab + Python GIS + maps, nothing else to explain
 jupyterlab
 ipykernel
 marimo

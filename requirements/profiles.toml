@@ -19,6 +19,7 @@
 #           follows INSTALL (e.g. "pdal FROM community"); smoke.py LOADs each
 #   check   import names tests/smoke.py checks
 #   check_r R packages tests/smoke.py loads with Rscript
+#   check_julia Julia packages tests/smoke.py loads with julia (`using <pkg>`)
 #   check_cli  commands tests/smoke.py runs with --version
 #   pixi_missing   why this bundle's checks are expected to fail on pixi
 #   container_missing   why the image can't have this bundle yet (container build refuses)
@@ -32,7 +33,7 @@
 # requirements/build.txt (pdal + pybind11) is added to every image on top.
 # Generated next to <profile>.txt: <profile>.system, <profile>.cran, <profile>.duckdb.
 #
-# Front ends: how you work with a workbench (per-instance setting). A profile
+# Front ends: how you work with a workbench (per-workbench setting). A profile
 # offers the front ends whose bundle it has, plus "none" (shell only).
 
 [frontend.jupyterlab]
@@ -109,7 +110,8 @@ app = { label = "GRASS GIS", command = "grass --gui", package = "grass" }
 
 [bundle.qgis]
 description = "QGIS, latest release (with GRASS in one env: use LTR)"
-conda = ["qgis"]
+# pyqt6-webengine: web views some plugins need (QGIS 4 / Qt 6 doesn't pull it in)
+conda = ["qgis", "pyqt6-webengine"]
 check = ["qgis.core"]
 app = { label = "QGIS", command = "qgis", package = "qgis" }
 container_missing = "GUI app: pixi env only"
@@ -131,6 +133,9 @@ description = "SAGA GIS + its Python API (container only)"
 system = ["saga"]
 check = ["PySAGA.saga_api"]
 pixi_missing = "SAGA not on conda-forge"
+# Ready for when conda-forge has SAGA (recipe: ~/saga-feedstock, tested against a local build,
+# GRASS + SAGA solve in one env): uncomment, drop pixi_missing and "(container only)", re-lock.
+# conda = ["saga", "pysaga"]
 
 [bundle.pydata]
 description = "pandas, numpy, matplotlib, scipy"
@@ -141,6 +146,7 @@ check = ["pandas", "numpy", "matplotlib", "scipy"]
 description = "R + IRkernel (Jupyter kernel)"
 conda = ["r-base", "r-irkernel"]
 system = ["r"]
+check_r = ["IRkernel"]
 
 [bundle.rpy2]
 description = "rpy2: R from Python"
@@ -152,6 +158,8 @@ check = ["rpy2"]
 description = "Julia + IJulia (Jupyter kernel)"
 conda = ["julia"]
 system = ["julia"]
+check_cli = ["julia"]
+check_julia = ["IJulia"]
 
 [bundle.lidar]
 description = "Lidar point clouds: laspy + LAZ (lazrs); PDAL comes with base"
@@ -160,7 +168,11 @@ check = ["laspy", "lazrs"]
 
 [bundle.forest]
 description = "Forest structure from ALS (pyforestscan), tree detection in aerial imagery (detectree)"
-pip = ["pyforestscan", "detectree"]
+# detectree >= 0.9: unpinned, uv kept lazrs 0.9 for the image and fell back to detectree 0.4.2 (2022),
+# since laspy[lazrs] (detectree >= 0.5) wants lazrs < 0.9. Its opencv-python wheel loads Qt, which
+# needs these X11/GL libraries (the R stack brings them today; listed so it doesn't depend on that).
+pip = ["pyforestscan", "detectree>=0.9"]
+system = ["apt:libgl1", "apt:libsm6", "apt:libxext6"]
 check = ["pyforestscan", "detectree"]
 
 [bundle.terrain]
@@ -275,7 +287,7 @@ description = "Maps to show: leafmap, lonboard, basemaps, classification"
 bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "leafmap", "webmaps"]
 
 [profile.teaching]
-description = "Light: JupyterLab + Python GIS + maps, quick to install on any laptop"
+description = "Classroom: JupyterLab + Python GIS + maps, nothing else to explain"
 bundles = ["jupyter", "marimo", "gis", "jupytergis", "maps", "leafmap"]
 
 [profile.minimal]
@@ -283,7 +295,7 @@ description = "Just Python + pip, no front end: add what you need, use the shell
 bundles = []
 
 # GUI apps (pixi env only). own_env = never part of the
-# shared pixi.toml/pixi.lock: each instance gets its own env, solved at Build.
+# shared pixi.toml/pixi.lock: each workbench gets its own env, solved at Build.
 [profile.qgis]
 description = "QGIS, latest release"
 group = "gui"
@@ -308,13 +320,13 @@ group = "classic"
 bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox"]
 
 [profile.lab]
-description = "kitchen + GRASS GIS + SAGA GIS"
+description = "kitchen + GRASS GIS + SAGA GIS + netCDF4/h5py"
 group = "classic"
 bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox",
            "formats", "grass", "saga"]
 
 [profile.institute]
-description = "lab + R + Julia"
+description = "lab + R + Julia + rpy2"
 group = "classic"
 bundles = ["base", "gis", "jupyter", "marimo", "jupytergis", "maps", "db", "ml", "pysal", "whitebox",
            "formats", "grass", "saga", "rpy2", "r", "julia"]

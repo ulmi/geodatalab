@@ -12,7 +12,7 @@ annotated-types==0.8.0
     # via pydantic
 anyio==4.16.0
     # via
-    #   httpx
+    #   httpx2
     #   jupyter-server
     #   jupyter-ydoc
     #   pycrdt
@@ -28,7 +28,7 @@ arrow==1.4.0
     # via isoduration
 asttokens==3.0.2
     # via stack-data
-async-lru==2.4.0
+async-lru==2.5.0
     # via jupyterlab
 attrs==26.1.0
     # via
@@ -40,8 +40,6 @@ babel==2.19.0
     # via jupyterlab-server
 beautifulsoup4==4.15.0
     # via nbconvert
-bleach==6.4.0
-    # via nbconvert
 bokeh==3.10.2
     # via -r requirements/forestry.txt
 branca==0.8.2
@@ -49,12 +47,10 @@ branca==0.8.2
     #   folium
     #   ipyleaflet
     #   jupytergis-core
-cachetools==8.0.3
+cachetools==8.0.5
     # via odc-geo
 certifi==2026.11.20
     # via
-    #   httpcore
-    #   httpx
     #   pyogrio
     #   pyproj
     #   rasterio
@@ -68,6 +64,7 @@ click==8.5.1
     #   cligj
     #   dask
     #   distributed
+    #   huggingface-hub
     #   marimo
     #   rasterio
     #   rasterstats
@@ -98,15 +95,15 @@ dask==2026.11.0
     #   odc-loader
     #   odc-stac
     #   pytopocomplexity
-debugpy==1.8.22
+debugpy==1.8.23
     # via ipykernel
 defusedxml==0.7.1
     # via nbconvert
-detectree==0.4.2
+detectree==0.9.1
     # via -r requirements/forestry.txt
 distributed==2026.11.0
     # via dask
-docutils==0.23
+docutils==0.23.2
     # via marimo
 dsm2dtm==0.4.0
     # via -r requirements/forestry.txt
@@ -116,6 +113,8 @@ executing==2.3.0
     # via stack-data
 fastjsonschema==2.22.3
     # via nbformat
+filelock==4.7.0
+    # via huggingface-hub
 folium==1.0.0
     # via -r requirements/forestry.txt
 fonttools==4.69.1
@@ -125,36 +124,40 @@ formulaic==1.2.2
 fqdn==1.6.0
     # via jsonschema
 fsspec==2026.9.0
-    # via dask
+    # via
+    #   dask
+    #   huggingface-hub
 gast==0.7.0
     # via py2vega
-gdal==3.10.3
-    # via
-    #   -c requirements/image-constraints.txt
-    #   pytopocomplexity
 geoalchemy2==0.21.0
     # via -r requirements/forestry.txt
 geojson==3.3.0
     # via pysheds
-geopandas==1.2.0
+geopandas==1.2.1
     # via
     #   -r requirements/forestry.txt
     #   pyforestscan
 h11==0.16.0
     # via
-    #   httpcore
+    #   httpcore2
     #   uvicorn
-httpcore==1.0.9
-    # via httpx
-httpx==0.29.0
-    # via jupyterlab
-idna==3.20
+hf-xet==1.8.2
+    # via huggingface-hub
+httpcore2==2.18.2
+    # via httpx2
+httpx2==2.18.2
+    # via
+    #   huggingface-hub
+    #   jupyterlab
+huggingface-hub==2.8.0
+    # via detectree
+idna==3.22
     # via
     #   anyio
-    #   httpx
+    #   httpx2
     #   jsonschema
     #   requests
-imageio==2.38.2
+imageio==2.39.0
     # via
     #   pytopocomplexity
     #   scikit-image
@@ -171,7 +174,7 @@ ipython==9.19.1
     #   ipykernel
     #   ipywidgets
     #   pytopocomplexity
-ipython-pygments-lexers==1.1.1
+ipython-pygments-lexers==1.2.0
     # via ipython
 ipywidgets==8.1.9
     # via
@@ -181,7 +184,7 @@ isoduration==20.11.0
     # via jsonschema
 itsdangerous==2.2.0
     # via marimo
-jedi==0.20.1
+jedi==0.20.2
     # via
     #   ipython
     #   marimo
@@ -201,7 +204,7 @@ joblib==1.6.0
     #   scikit-learn
 json5==0.17.3
     # via jupyterlab-server
-jsonpointer==3.12
+jsonpointer==3.13
     # via jsonschema
 jsonschema==4.26.0
     # via
@@ -211,7 +214,7 @@ jsonschema==4.26.0
     #   nbformat
 jsonschema-specifications==2025.9.1
     # via jsonschema
-jupyter-builder==1.3.1
+jupyter-builder==1.4.0
     # via jupyterlab
 jupyter-client==8.10.0
     # via
@@ -247,7 +250,7 @@ jupyter-leaflet==0.20.0
     # via ipyleaflet
 jupyter-lsp==2.3.1
     # via jupyterlab
-jupyter-server==2.21.1
+jupyter-server==2.21.3
     # via
     #   jupyter-lsp
     #   jupyter-server-fileid
@@ -270,26 +273,26 @@ jupyter-ydoc==4.2.1
     #   jupytergis-core
     #   jupytergis-lab
     #   jupytergis-qgis
-jupytergis==0.18.7
+jupytergis==0.19.0
     # via -r requirements/forestry.txt
-jupytergis-core==0.18.7
+jupytergis-core==0.19.0
     # via
     #   jupytergis
     #   jupytergis-lab
-jupytergis-lab==0.18.7
+jupytergis-lab==0.19.0
     # via
     #   jupytergis
     #   jupytergis-qgis
-jupytergis-qgis==0.18.7
+jupytergis-qgis==0.19.0
     # via jupytergis
-jupyterlab==4.6.6
+jupyterlab==4.7.0
     # via
     #   -r requirements/forestry.txt
     #   jupyter-collaboration
     #   jupytergis
 jupyterlab-pygments==0.3.0
     # via nbconvert
-jupyterlab-server==2.28.1
+jupyterlab-server==2.29.0
     # via jupyterlab
 jupyterlab-tour==4.1.0
     # via jupytergis
@@ -303,10 +306,14 @@ laspy==2.7.0
     # via
     #   -r requirements/forestry.txt
     #   detectree
-lazrs==0.9.0
-    # via -r requirements/forestry.txt
+lazrs==0.8.2
+    # via
+    #   -r requirements/forestry.txt
+    #   laspy
 lazy-loader==0.6
     # via scikit-image
+lightgbm==4.7.0
+    # via detectree
 llvmlite==0.50.0
     # via numba
 locket==1.0.0
@@ -315,7 +322,7 @@ locket==1.0.0
     #   partd
 looseversion==1.3.0
     # via pysheds
-marimo==0.26.0
+marimo==0.26.1
     # via -r requirements/forestry.txt
 markdown==3.11.4
     # via
@@ -342,17 +349,18 @@ mistune==3.4.0
     # via nbconvert
 msgpack==1.2.4
     # via distributed
-msgspec==0.22.0
+msgspec==0.23.0
     # via marimo
-narwhals==2.29.0
+narwhals==2.31.0
     # via
     #   bokeh
     #   formulaic
+    #   lightgbm
     #   marimo
     #   scikit-learn
 nbclient==0.11.0
     # via nbconvert
-nbconvert==7.17.2
+nbconvert==7.18.0
     # via jupyter-server
 nbformat==5.11.1
     # via
@@ -382,11 +390,13 @@ numpy==2.5.5
     #   geopandas
     #   imageio
     #   laspy
+    #   lightgbm
     #   matplotlib
     #   numba
     #   odc-geo
     #   odc-loader
     #   odc-stac
+    #   opencv-python
     #   pandas
     #   patsy
     #   pdal
@@ -403,6 +413,7 @@ numpy==2.5.5
     #   scipy
     #   seaborn
     #   shapely
+    #   skops
     #   statsmodels
     #   tifffile
     #   xarray
@@ -415,6 +426,8 @@ odc-loader==0.6.5
     # via odc-stac
 odc-stac==0.5.3
     # via -r requirements/forestry.txt
+opencv-python==5.1.0.95
+    # via detectree
 packaging==26.4
     # via
     #   bokeh
@@ -422,6 +435,8 @@ packaging==26.4
     #   distributed
     #   geoalchemy2
     #   geopandas
+    #   huggingface-hub
+    #   imageio
     #   ipykernel
     #   jupyter-events
     #   jupyter-server
@@ -434,9 +449,10 @@ packaging==26.4
     #   patsy
     #   pyogrio
     #   scikit-image
+    #   skops
     #   statsmodels
     #   xarray
-pandas==3.1.1
+pandas==3.1.2
     # via
     #   detectree
     #   formulaic
@@ -450,7 +466,7 @@ pandas==3.1.1
     #   xarray-spatial
 pandocfilters==1.5.1
     # via nbconvert
-parso==0.8.7
+parso==0.8.8
     # via jedi
 partd==1.4.2
     # via dask
@@ -468,9 +484,11 @@ pillow==13.0.0
     #   imageio
     #   matplotlib
     #   scikit-image
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via jupyter-core
-prometheus-client==0.26.0
+prettytable==3.19.0
+    # via skops
+prometheus-client==0.27.0
     # via jupyter-server
 prompt-toolkit==3.0.53
     # via ipython
@@ -510,7 +528,7 @@ pydantic-core==2.50.5
     # via pydantic
 pyforestscan==0.5.0
     # via -r requirements/forestry.txt
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   ipython
     #   ipython-pygments-lexers
@@ -524,7 +542,7 @@ pyogrio==0.13.0
     # via
     #   geopandas
     #   rasterstats
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   matplotlib
     #   rasterio
@@ -622,7 +640,7 @@ pystac-ext-view==1.0.2
     #   pystac-ext-eo
 pystac-ext-xarray-assets==1.0.2
     # via pystac
-python-box==8.0.1
+python-box==8.2.0
     # via spyndex
 python-dateutil==4.0.0
     # via
@@ -634,15 +652,16 @@ python-dateutil==4.0.0
     #   pystac-core
 python-json-logger==4.2.0
     # via jupyter-events
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via marimo
-pytopocomplexity==1.1.3
+pytopocomplexity==1.1.4
     # via -r requirements/forestry.txt
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   bokeh
     #   dask
     #   distributed
+    #   huggingface-hub
     #   jupyter-events
     #   marimo
     #   pymdown-extensions
@@ -664,7 +683,7 @@ rasterio==1.5.2
     #   pytopocomplexity
     #   rasterstats
     #   rioxarray
-rasterstats==0.21.0
+rasterstats==0.23.0
     # via -r requirements/forestry.txt
 reacttrs==0.2.1
     # via ypywidgets
@@ -691,7 +710,7 @@ rfc3986-validator==0.1.1
     #   jupyter-events
 rfc3987-syntax==1.1.0
     # via jsonschema
-rioxarray==0.25.1
+rioxarray==0.25.3
     # via -r requirements/forestry.txt
 rpds-py==2026.9.1
     # via
@@ -701,19 +720,23 @@ scikit-image==0.26.0
     # via
     #   detectree
     #   pysheds
-scikit-learn==1.9.1
-    # via detectree
+scikit-learn==1.10.0
+    # via
+    #   detectree
+    #   skops
 scipy==1.18.1
     # via
     #   -r requirements/forestry.txt
     #   detectree
     #   dsm2dtm
     #   formulaic
+    #   lightgbm
     #   pyforestscan
     #   pysheds
     #   pytopocomplexity
     #   scikit-image
     #   scikit-learn
+    #   skops
     #   statsmodels
     #   xarray-spatial
 seaborn==0.13.2
@@ -722,6 +745,7 @@ send2trash==2.2.0
     # via jupyter-server
 shapely==2.2.0
     # via
+    #   detectree
     #   geopandas
     #   odc-geo
     #   pyforestscan
@@ -732,13 +756,15 @@ simplejson==4.3.0
     # via rasterstats
 six==1.17.0
     # via rfc3339-validator
+skops==0.16.0
+    # via detectree
 sortedcontainers==2.4.0
     # via distributed
-soupsieve==4.1.3
+soupsieve==4.1.6
     # via beautifulsoup4
 spyndex==0.12.0
     # via -r requirements/forestry.txt
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
     # via
     #   -r requirements/forestry.txt
     #   geoalchemy2
@@ -746,22 +772,20 @@ sqlite-anyio==0.2.10
     # via pycrdt-store
 stack-data==0.6.3
     # via ipython
-starlette==1.10.0
+starlette==1.11.2
     # via marimo
 statsmodels==0.15.0
     # via pytopocomplexity
 tblib==3.2.2
     # via distributed
-terminado==0.18.1
+terminado==0.19.0
     # via
     #   jupyter-server
     #   jupyter-server-terminals
 threadpoolctl==3.8.0
     # via scikit-learn
-tifffile==2026.11.26
+tifffile==2026.12.12
     # via scikit-image
-tinycss2==1.5.1
-    # via bleach
 tomlkit==0.15.3
     # via marimo
 toolz==1.2.0
@@ -770,7 +794,7 @@ toolz==1.2.0
     #   distributed
     #   odc-stac
     #   partd
-tornado==6.6.1
+tornado==6.6.2
     # via
     #   bokeh
     #   distributed
@@ -779,9 +803,10 @@ tornado==6.6.1
     #   jupyter-server
     #   jupyterlab
     #   terminado
-tqdm==4.70.1
+tqdm==4.70.2
     # via
     #   detectree
+    #   huggingface-hub
     #   pyforestscan
     #   pytopocomplexity
 traitlets==5.16.1
@@ -803,11 +828,18 @@ traitlets==5.16.1
     #   traittypes
 traittypes==0.2.3
     # via ipyleaflet
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+turbohtml==1.17.5
+    # via nbconvert
 typing-extensions==4.16.0
     # via
     #   anyio
     #   beautifulsoup4
     #   formulaic
+    #   huggingface-hub
     #   jupyter-client
     #   odc-loader
     #   odc-stac
@@ -824,22 +856,20 @@ tzdata==2026.6
     #   python-dateutil
 uri-template==1.3.0
     # via jsonschema
-urllib3==2.8.0
+urllib3==2.8.1
     # via
     #   requests
     #   xarray-spatial
-uvicorn==0.54.0
+uvicorn==0.58.0
     # via marimo
-wcwidth==0.9.5
-    # via prompt-toolkit
+wcwidth==0.9.6
+    # via
+    #   prettytable
+    #   prompt-toolkit
 webcolors==25.10.0
     # via
     #   jsonschema
     #   jupytergis-core
-webencodings==0.6.1
-    # via
-    #   bleach
-    #   tinycss2
 websocket-client==1.9.2
     # via jupyter-server
 websockets==17.4
@@ -852,7 +882,7 @@ widgetsnbextension==4.0.16
     # via ipywidgets
 wrapt==2.5.2
     # via formulaic
-xarray==2026.9.0
+xarray==2026.12.0
     # via
     #   -r requirements/forestry.txt
     #   odc-geo

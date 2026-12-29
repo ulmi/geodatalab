@@ -1,8 +1,8 @@
 # Base service definition — machine-independent, safe to commit.
 #
-# Per-machine / per-instance settings (workspace, data folders, limits, start
+# Per-machine / per-workbench settings (workspace, data folders, limits, start
 # folder, name) live in geodatalab.toml and are rendered by the manager into the
-# generated, gitignored .gdl/<instance>/compose.data.yml, passed as a second -f.
+# generated, gitignored .gdl/<workbench>/compose.data.yml, passed as a second -f.
 # Manage them with:  pixi run gdl
 services:
   gis:
@@ -12,10 +12,11 @@ services:
       args:
         PROFILE: ${PROFILE:-lab}
     image: geodatalab:${GDL_TAG:-latest}
-    # container_name comes from the generated fragment (geodatalab / geodatalab-<instance>)
+    # container_name comes from the generated fragment (geodatalab / geodatalab-<workbench>)
     ports:
       # local only by default, like pixi workbenches and services; GDL_BIND=0.0.0.0 opens it to the network
-      - "${GDL_BIND:-127.0.0.1}:${GDL_PORT:-8888}:8888"
+      # GDL_PORT empty (front end none) = a random free port; unset = 8888
+      - "${GDL_BIND:-127.0.0.1}:${GDL_PORT-8888}:8888"
     environment:
       - JUPYTER_TOKEN=${JUPYTER_TOKEN:-}
       - GDL_FRONTEND=${GDL_FRONTEND:-jupyterlab}

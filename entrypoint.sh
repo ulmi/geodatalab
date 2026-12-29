@@ -33,5 +33,9 @@ case "$FRONTEND" in
     cd "$OPEN" && exec marimo edit --headless --host 0.0.0.0 --port 8888 \
         --token --token-password "$TOKEN" --skip-update-check ;;
   *)
-    exec sleep infinity ;;
+    # PID 1 gets no default signal handlers: a bare `sleep` would ignore the stop's SIGTERM
+    # (10 s wait, then a kill). sh waiting on it exits at once.
+    trap 'exit 0' TERM INT
+    sleep infinity &
+    wait $! ;;
 esac

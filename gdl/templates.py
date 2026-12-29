@@ -95,7 +95,7 @@ def image_major(image: str) -> int | None:
 
 # ── a service's data in a folder of yours ─────────────────────────────────────
 # <folder>/data/ is mounted into the container; <folder>/geodatalab-service.toml remembers the
-# template, the image's major version and the credentials, so a new instance pointed at the
+# template, the image's major version and the credentials, so a new workbench pointed at the
 # folder gets the same database back (the data dir itself belongs to the container's user:
 # geodatalab can't look inside it).
 
@@ -124,12 +124,12 @@ def folder_state(folder: str | Path, template: str, image: str) -> tuple[str, st
         return "reuse", f"Found a database here (version {have or '?'}{f', user {user}' if user else ''}): it will be used again, password and all."
     if f.is_dir() and any(f.iterdir()):
         return "foreign", "This folder isn't empty and has no geodatalab database in it. Use an empty or new folder."
-    return "new", "A new database goes here. It stays when the instance is deleted: point a new instance at it to get it back."
+    return "new", "A new database goes here. It stays when the workbench is deleted: point a new workbench at it to get it back."
 
 
 def prepare_folder(inst, t: Template) -> Path:
     """Before a start: make <folder>/data, refuse a major version that doesn't fit the data,
-    and (re)write the marker with this instance's image and credentials."""
+    and (re)write the marker with this workbench's image and credentials."""
     f = Path(inst.storage).expanduser()
     m = read_marker(f)
     if m and m.get("template") not in (None, inst.template):
@@ -144,8 +144,8 @@ def prepare_folder(inst, t: Template) -> Path:
            "created": (m or {}).get("created") or datetime.now().isoformat(timespec="seconds"),
            "env": dict(inst.env)}
     path = f / MARKER
-    path.write_text(f"# geodatalab: the database of a '{inst.template}' service (instance '{inst.name}').\n"
-                    "# Point a new instance at this folder to use it again (wizard: Database folder).\n"
+    path.write_text(f"# geodatalab: the database of a '{inst.template}' service (workbench '{inst.name}').\n"
+                    "# Point a new workbench at this folder to use it again (wizard: Database folder).\n"
                     + tomli_w.dumps(doc), encoding="utf-8")
     try:
         path.chmod(0o600)  # it holds the password

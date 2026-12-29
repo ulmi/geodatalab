@@ -1,6 +1,6 @@
 # geodatalab settings — copy to geodatalab.toml, or let `pixi run gdl` create it.
-# The default instance lives at the top level; named instances under
-# [instance.<name>] store only what differs (plus their own port).
+# The default workbench lives at the top level; named workbenches under
+# [workbench.<name>] store only what differs (plus their own port).
 
 backend = "pixi"                  # "pixi" (host env) or "container" (Podman/Docker)
 profile = "lab"                   # kitchen | lab | institute | r+julia
@@ -20,11 +20,11 @@ name = "ccdrn"
 path = "/media/disk1/CCDRN"
 ro = true                         # enforced on the container backend only
 
-[instance.pinhel]
+[workbench.pinhel]
 port = 8890
 profile = "kitchen"
 
-[instance.gisdb]                  # a service (press n → PostGIS in the manager)
+[workbench.gisdb]                  # a service (press n → PostGIS in the manager)
 kind = "service"
 template = "postgis"              # templates/postgis.toml
 image = "docker.io/postgis/postgis:17-3.5-alpine"
@@ -32,7 +32,7 @@ backend = "container"
 port = 5432                       # host port, bound to 127.0.0.1
 shm_size = "2g"
 
-[instance.gisdb.env]
+[workbench.gisdb.env]
 POSTGRES_USER = "gis"
 POSTGRES_DB = "gis"
-POSTGRES_PASSWORD = "generated-per-instance"
+POSTGRES_PASSWORD = "generated-per-workbench"

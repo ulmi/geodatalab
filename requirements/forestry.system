@@ -1,4 +1,7 @@
 duckdb
+apt:libgl1
+apt:libsm6
+apt:libxext6
 r
 apt:r-cran-terra
 apt:r-cran-sf

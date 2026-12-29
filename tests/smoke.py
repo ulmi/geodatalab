@@ -44,6 +44,9 @@ for name in data["profile"][profile]["bundles"]:
 r_packages: list[str] = []
 for name in data["profile"][profile]["bundles"]:
     r_packages += [p for p in data["bundle"][name].get("check_r", []) if p not in r_packages]
+julia_packages: list[str] = []  # check_julia: `using <pkg>` in julia
+for name in data["profile"][profile]["bundles"]:
+    julia_packages += [p for p in data["bundle"][name].get("check_julia", []) if p not in julia_packages]
 cli_tools: list[str] = []      # check_cli: commands that must run (`<tool> --version`)
 duckdb_ext: list[str] = []     # duckdb: extensions installed at build, LOADed offline here
 for name in data["profile"][profile]["bundles"]:
@@ -119,7 +122,10 @@ def chk_pdal():
 
 def chk_saga():
     from PySAGA import saga_api as s
-    s.SG_Initialize_Environment(True, True)
+    if hasattr(s, "SG_Initialize_Environment"):  # SAGA 9.8 (Debian); gone by 9.14 (conda)
+        s.SG_Initialize_Environment(True, True)
+    else:
+        s.SG_Get_Tool_Library_Manager().Add_Default_Libraries()
     n = s.SG_Get_Tool_Library_Manager().Get_Count()
     assert n > 0, "no SAGA tool libraries loaded"
     return f"{s.SAGA_API_Get_Version().split()[-1]}, {n} libs"
@@ -130,11 +136,36 @@ def chk_grass():
     exe = shutil.which("grass")
     return subprocess.run([exe, "--version"], capture_output=True, text=True).stdout.split("\n")[0] if exe else "no grass exe"
 
+def chk_netcdf4():
+    import netCDF4, numpy as np
+    with netCDF4.Dataset("smoke.nc", "w", diskless=True, persist=False) as ds:  # in memory, through HDF5
+        ds.createDimension("t", 3)
+        ds.createVariable("v", "f4", ("t",), zlib=True)[:] = np.arange(3)
+        assert ds["v"][:].sum() == 3
+    return f"{netCDF4.__version__}, HDF5 {netCDF4.__hdf5libversion__}"
+
+def chk_h5py():
+    import h5py, numpy as np
+    with h5py.File("smoke.h5", "w", driver="core", backing_store=False) as f:
+        f.create_dataset("v", data=np.arange(3), compression="gzip")
+        assert f["v"][:].sum() == 3
+    return f"{h5py.__version__}, HDF5 {h5py.version.hdf5_version}"
+
+def chk_laspy():
+    import io, laspy, numpy as np
+    las = laspy.create(point_format=3, file_version="1.4")
+    las.x, las.y, las.z = np.array([1.0, 2.0]), np.array([3.0, 4.0]), np.array([5.0, 6.0])
+    buf = io.BytesIO()
+    las.write(buf, do_compress=True, laz_backend=laspy.LazBackend.Lazrs)  # LAZ through lazrs
+    buf.seek(0)
+    assert laspy.read(buf).z.max() == 6.0
+    return laspy.__version__
+
 CHECKS = {
     "geopandas": chk_geopandas, "rasterio": chk_rasterio, "sklearn": chk_sklearn,
     "skimage": chk_skimage, "xrspatial": chk_xrspatial, "esda": chk_esda,
     "duckdb": chk_duckdb, "pdal": chk_pdal, "PySAGA.saga_api": chk_saga,
-    "grass.script": chk_grass,
+    "grass.script": chk_grass, "netCDF4": chk_netcdf4, "h5py": chk_h5py, "laspy": chk_laspy,
 }
 
 # ── run ───────────────────────────────────────────────────────────────────────
@@ -166,6 +197,19 @@ if r_packages:
         else:
             failed += 1
             print(f"  FAIL  R {pkg:<20} {(r.stderr.strip().splitlines() or ['?'])[-1] if r else 'no Rscript'}")
+
+if julia_packages:
+    import shutil, subprocess
+    julia = shutil.which("julia")
+    for pkg in julia_packages:
+        t0 = time.time()
+        r = subprocess.run([julia, "--startup-file=no", "-e", f"using {pkg}; print(pkgversion({pkg}))"],
+                           capture_output=True, text=True) if julia else None
+        if r and r.returncode == 0:
+            print(f"  ok    julia {pkg:<16} {r.stdout.strip()}  ({time.time() - t0:.1f}s)")
+        else:
+            failed += 1
+            print(f"  FAIL  julia {pkg:<16} {(r.stderr.strip().splitlines() or ['?'])[-1] if r else 'no julia'}")
 
 if cli_tools:
     import shutil, subprocess
@@ -213,6 +257,6 @@ for var, val in sorted(os.environ.items()):
         print(f"  {'ok  ' if os.path.isdir(val) else 'warn'}  {var}={val}"
               f"{'  (empty)' if os.path.isdir(val) and not os.listdir(val) else ''}")
 
-total = len(modules) + len(r_packages) + len(cli_tools) + len(duckdb_ext)
+total = len(modules) + len(r_packages) + len(julia_packages) + len(cli_tools) + len(duckdb_ext)
 print(f"\n{'FAILED' if failed else 'PASSED'}: {total - failed}/{total} checks")
 sys.exit(1 if failed else 0)

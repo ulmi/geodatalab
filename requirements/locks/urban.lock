@@ -15,7 +15,7 @@ anyascii==0.3.3
     #   quackosm
 anyio==4.16.0
     # via
-    #   httpx
+    #   httpx2
     #   jupyter-server
     #   jupyter-ydoc
     #   pycrdt
@@ -37,7 +37,7 @@ arrow==1.4.0
     # via isoduration
 asttokens==3.0.2
     # via stack-data
-async-lru==2.4.0
+async-lru==2.5.0
     # via jupyterlab
 attrs==26.1.0
     # via
@@ -53,9 +53,7 @@ beautifulsoup4==4.15.0
     #   nbconvert
     #   osmfinder
     #   quackosm
-bleach==6.4.0
-    # via nbconvert
-blosc2==4.17.0
+blosc2==4.18.0
     # via tables
 bokeh==3.10.2
     # via -r requirements/urban.txt
@@ -66,8 +64,6 @@ branca==0.8.2
     #   jupytergis-core
 certifi==2026.11.20
     # via
-    #   httpcore
-    #   httpx
     #   pyogrio
     #   pyproj
     #   pyrosm
@@ -103,11 +99,11 @@ cycler==0.12.1
     # via matplotlib
 dask==2026.11.0
     # via -r requirements/urban.txt
-debugpy==1.8.22
+debugpy==1.8.23
     # via ipykernel
 defusedxml==0.7.1
     # via nbconvert
-docutils==0.23
+docutils==0.23.2
     # via marimo
 duckdb==2.0.1
     # via
@@ -140,7 +136,7 @@ geoarrow-types==0.4.1
     # via geoarrow-pyarrow
 geographiclib==2.1
     # via geopy
-geopandas==1.2.0
+geopandas==1.2.1
     # via
     #   -r requirements/urban.txt
     #   esda
@@ -156,24 +152,16 @@ geopy==2.5.0
     #   rq-geo-toolkit
 h11==0.16.0
     # via
-    #   httpcore
+    #   httpcore2
     #   uvicorn
-h2==4.4.1
-    # via httpx
-hpack==4.2.0
-    # via h2
-httpcore==1.0.9
-    # via httpx
-httpx==0.29.0
-    # via
-    #   blosc2
-    #   jupyterlab
-hyperframe==6.1.0
-    # via h2
-idna==3.20
+httpcore2==2.18.2
+    # via httpx2
+httpx2==2.18.2
+    # via jupyterlab
+idna==3.22
     # via
     #   anyio
-    #   httpx
+    #   httpx2
     #   jsonschema
     #   requests
 ipykernel==7.4.0
@@ -186,7 +174,7 @@ ipython==9.19.1
     # via
     #   ipykernel
     #   ipywidgets
-ipython-pygments-lexers==1.1.1
+ipython-pygments-lexers==1.2.0
     # via ipython
 ipywidgets==8.1.9
     # via
@@ -196,7 +184,7 @@ isoduration==20.11.0
     # via jsonschema
 itsdangerous==2.2.0
     # via marimo
-jedi==0.20.1
+jedi==0.20.2
     # via
     #   ipython
     #   marimo
@@ -214,7 +202,7 @@ joblib==1.6.0
     # via scikit-learn
 json5==0.17.3
     # via jupyterlab-server
-jsonpointer==3.12
+jsonpointer==3.13
     # via jsonschema
 jsonschema==4.26.0
     # via
@@ -224,7 +212,7 @@ jsonschema==4.26.0
     #   nbformat
 jsonschema-specifications==2025.9.1
     # via jsonschema
-jupyter-builder==1.3.1
+jupyter-builder==1.4.0
     # via jupyterlab
 jupyter-client==8.10.0
     # via
@@ -260,7 +248,7 @@ jupyter-leaflet==0.20.0
     # via ipyleaflet
 jupyter-lsp==2.3.1
     # via jupyterlab
-jupyter-server==2.21.1
+jupyter-server==2.21.3
     # via
     #   jupyter-lsp
     #   jupyter-server-fileid
@@ -283,26 +271,26 @@ jupyter-ydoc==4.2.1
     #   jupytergis-core
     #   jupytergis-lab
     #   jupytergis-qgis
-jupytergis==0.18.7
+jupytergis==0.19.0
     # via -r requirements/urban.txt
-jupytergis-core==0.18.7
+jupytergis-core==0.19.0
     # via
     #   jupytergis
     #   jupytergis-lab
-jupytergis-lab==0.18.7
+jupytergis-lab==0.19.0
     # via
     #   jupytergis
     #   jupytergis-qgis
-jupytergis-qgis==0.18.7
+jupytergis-qgis==0.19.0
     # via jupytergis
-jupyterlab==4.6.6
+jupyterlab==4.7.0
     # via
     #   -r requirements/urban.txt
     #   jupyter-collaboration
     #   jupytergis
 jupyterlab-pygments==0.3.0
     # via nbconvert
-jupyterlab-server==2.28.1
+jupyterlab-server==2.29.0
     # via jupyterlab
 jupyterlab-tour==4.1.0
     # via jupytergis
@@ -322,13 +310,13 @@ libpysal==4.15.1
     #   spreg
 locket==1.0.0
     # via partd
-marimo==0.26.0
+marimo==0.26.1
     # via -r requirements/urban.txt
 markdown==3.11.4
     # via
     #   marimo
     #   pymdown-extensions
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 markupsafe==3.0.4
     # via
@@ -355,16 +343,16 @@ momepy==1.0.0
     # via -r requirements/urban.txt
 msgpack==1.2.4
     # via blosc2
-msgspec==0.22.0
+msgspec==0.23.0
     # via marimo
-narwhals==2.29.0
+narwhals==2.31.0
     # via
     #   bokeh
     #   marimo
     #   scikit-learn
 nbclient==0.11.0
     # via nbconvert
-nbconvert==7.17.2
+nbconvert==7.18.0
     # via jupyter-server
 nbformat==5.11.1
     # via
@@ -441,7 +429,7 @@ packaging==26.4
     #   xarray
 pandana==0.8.1
     # via -r requirements/urban.txt
-pandas==3.1.1
+pandas==3.1.2
     # via
     #   esda
     #   geopandas
@@ -454,7 +442,7 @@ pandas==3.1.1
     #   xarray
 pandocfilters==1.5.1
     # via nbconvert
-parso==0.8.7
+parso==0.8.8
     # via jedi
 partd==1.4.2
     # via dask
@@ -466,7 +454,7 @@ pillow==13.0.0
     # via
     #   bokeh
     #   matplotlib
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via
     #   jupyter-core
     #   libpysal
@@ -476,11 +464,11 @@ pooch==1.9.0
     # via
     #   osmfinder
     #   quackosm
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via jupyter-server
 prompt-toolkit==3.0.53
     # via ipython
-protobuf==7.36.2
+protobuf==7.37.1
     # via pyrosm
 psutil==7.2.2
     # via
@@ -500,7 +488,7 @@ py-cpuinfo==9.0.0
     # via tables
 py2vega==0.7.0
     # via jupytergis-lab
-pyarrow==26.0.1
+pyarrow==27.0.0
     # via
     #   geoarrow-pyarrow
     #   pyrosm
@@ -523,12 +511,11 @@ pycrdt-websocket==0.16.9
     # via jupyter-server-ydoc
 pydantic==2.14.4
     # via
-    #   blosc2
     #   jupytergis-lab
     #   typer
 pydantic-core==2.50.5
     # via pydantic
-pygments==2.21.0
+pygments==2.21.1
     # via
     #   ipython
     #   ipython-pygments-lexers
@@ -541,7 +528,7 @@ pyogrio==0.13.0
     # via
     #   geopandas
     #   rasterstats
-pyparsing==3.3.3
+pyparsing==3.3.4
     # via
     #   matplotlib
     #   rasterio
@@ -560,11 +547,11 @@ python-dateutil==4.0.0
     #   pandas
 python-json-logger==4.2.0
     # via jupyter-events
-python-multipart==0.0.34
+python-multipart==0.0.37
     # via marimo
 python-rapidjson==1.26
     # via pyrosm
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via
     #   bokeh
     #   dask
@@ -584,7 +571,7 @@ rasterio==1.5.2
     #   -r requirements/urban.txt
     #   rasterstats
     #   rioxarray
-rasterstats==0.21.0
+rasterstats==0.23.0
     # via -r requirements/urban.txt
 reacttrs==0.2.1
     # via ypywidgets
@@ -616,12 +603,11 @@ rfc3987-syntax==1.1.0
     # via jsonschema
 rich==15.0.0
     # via
-    #   blosc2
     #   osmfinder
     #   quackosm
     #   rq-geo-toolkit
     #   typer
-rioxarray==0.25.1
+rioxarray==0.25.3
     # via -r requirements/urban.txt
 rpds-py==2026.9.1
     # via
@@ -629,7 +615,7 @@ rpds-py==2026.9.1
     #   referencing
 rq-geo-toolkit==2026.11.3
     # via quackosm
-scikit-learn==1.9.1
+scikit-learn==1.10.0
     # via
     #   esda
     #   libpysal
@@ -670,7 +656,7 @@ simplejson==4.3.0
     # via rasterstats
 six==1.17.0
     # via rfc3339-validator
-soupsieve==4.1.3
+soupsieve==4.1.6
     # via beautifulsoup4
 spglm==1.1.0
     # via mgwr
@@ -678,7 +664,7 @@ spreg==1.9.2
     # via
     #   mgwr
     #   spglm
-sqlalchemy==2.1.9
+sqlalchemy==2.1.10
     # via
     #   -r requirements/urban.txt
     #   geoalchemy2
@@ -686,11 +672,11 @@ sqlite-anyio==0.2.10
     # via pycrdt-store
 stack-data==0.6.3
     # via ipython
-starlette==1.10.0
+starlette==1.11.2
     # via marimo
 tables==3.11.1
     # via pandana
-terminado==0.18.1
+terminado==0.19.0
     # via
     #   jupyter-server
     #   jupyter-server-terminals
@@ -698,15 +684,13 @@ threadpoolctl==3.8.0
     # via
     #   blosc2
     #   scikit-learn
-tinycss2==1.5.1
-    # via bleach
 tomlkit==0.15.3
     # via marimo
 toolz==1.2.0
     # via
     #   dask
     #   partd
-tornado==6.6.1
+tornado==6.6.2
     # via
     #   bokeh
     #   ipykernel
@@ -714,7 +698,7 @@ tornado==6.6.1
     #   jupyter-server
     #   jupyterlab
     #   terminado
-tqdm==4.70.1
+tqdm==4.70.2
     # via
     #   momepy
     #   osmfinder
@@ -739,9 +723,15 @@ traitlets==5.16.1
     #   traittypes
 traittypes==0.2.3
     # via ipyleaflet
-typeguard==4.6.1
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+turbohtml==1.17.5
+    # via nbconvert
+typeguard==4.7.0
     # via quackosm
-typer==0.29.3
+typer==0.29.5
     # via osmfinder
 typing-extensions==4.16.0
     # via
@@ -762,27 +752,23 @@ tzdata==2026.6
     #   python-dateutil
 uri-template==1.3.0
     # via jsonschema
-urllib3==2.8.0
+urllib3==2.8.1
     # via requests
-uvicorn==0.54.0
+uvicorn==0.58.0
     # via marimo
-wcwidth==0.9.5
+wcwidth==0.9.6
     # via prompt-toolkit
 webcolors==25.10.0
     # via
     #   jsonschema
     #   jupytergis-core
-webencodings==0.6.1
-    # via
-    #   bleach
-    #   tinycss2
 websocket-client==1.9.2
     # via jupyter-server
 websockets==17.4
     # via marimo
 widgetsnbextension==4.0.16
     # via ipywidgets
-xarray==2026.9.0
+xarray==2026.12.0
     # via
     #   -r requirements/urban.txt
     #   rioxarray
