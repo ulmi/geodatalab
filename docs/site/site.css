@@ -55,6 +55,17 @@ code, pre, kbd { font-family: var(--f-code) !important; }
 /* film names in the release notes (## v0.6 "Strange Brew"...) */
 .markdown-section h2 .film { font-family: var(--f-brand); font-weight: 400; color: var(--gb-aqua); }
 
+/* GitHub, top right: repo, latest version, stars, forks (site.js fills them in); scrolls away
+   with the page, and only the logo on small screens */
+.gh-link { position: absolute; top: .6rem; right: 1.2rem; z-index: 5; display: flex; align-items: center; gap: .6rem; line-height: 1.25; color: var(--gb-fg-dim); text-decoration: none !important; }
+.gh-link:hover, .gh-link:focus-visible { color: var(--gb-yellow); }
+.gh-text { font-size: .8rem; }
+.gh-text b { display: block; font-weight: 600; }
+.gh-facts { display: flex; gap: .6rem; font-size: .72rem; }
+.gh-facts span { display: inline-flex; align-items: center; gap: .2rem; }
+.gh-facts svg { width: .75rem; height: .75rem; fill: currentColor; }
+@media (max-width: 899px) { .gh-link { top: 1rem; } .gh-text { display: none; } }
+
 /* right-hand "On this page" */
 .page-toc { position: fixed; top: 4.5rem; right: 1.2rem; width: 12rem; max-height: calc(100vh - 6rem); overflow: auto; font-size: .85rem; border-left: 1px solid var(--gb-line); padding-left: .9rem; }
 .page-toc .t { font-family: var(--f-head); color: var(--gb-fg); margin-bottom: .5rem; text-transform: uppercase; font-size: .75rem; letter-spacing: .1em; }

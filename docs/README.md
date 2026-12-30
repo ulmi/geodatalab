@@ -5,7 +5,9 @@
   <p class="hero-release">v0.6 · Strange Brew</p>
 </div>
 
-You don't have to set it up by hand every time: the usual suspects come ready, served through JupyterLab, marimo, QGIS or a plain shell. A small terminal app, the **manager**, creates and runs them.
+You don't have to set it up by hand every time: the usual suspects come ready, served through [JupyterLab](https://jupyter.org), [marimo](https://marimo.io), [QGIS](https://qgis.org) or a plain shell. A small terminal app, the **manager**, creates and runs them.
+
+**The usual suspects:** [GRASS](https://grass.osgeo.org) · [GDAL](https://gdal.org) · [PDAL](https://pdal.io) · [GeoPandas](https://geopandas.org) · [DuckDB](https://duckdb.org) · [PostGIS](https://postgis.net) · [SAGA GIS](https://saga-gis.sourceforge.io) · [WhiteboxTools](https://www.whiteboxgeo.com) · [lidR](https://github.com/r-lidar/lidR) · [R](https://www.r-project.org) · [Julia](https://julialang.org), on top of [pixi](https://pixi.sh), [conda-forge](https://conda-forge.org), [Podman](https://podman.io) or [Docker](https://www.docker.com). More thanks in the [credits](project/credits.md).
 
 One line on Linux, macOS, or Windows, then open **GeoDataLab** from your app menu.
 
