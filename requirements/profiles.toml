@@ -121,6 +121,7 @@ container_missing = "GUI app: pixi env only"
 # patch first but is served without the CDN (~13 KB/s on 2026-11-30: a 103 MB package
 # never finished). Move the pin when a new LTR line starts. macOS: no 3.44 that solves yet.
 description = "QGIS, long-term release (3.44 line)"
+channel = "conda-forge/label/qgis_ltr"
 conda = ["qgis=3.44.*"]
 check = ["qgis.core"]
 # Qt 5: no Wayland plugin, so X11/XWayland. (Its GLX failure was the env's old libdrm: GUI apps
