@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="images/logo_nobg.png" width="350" alt="geodatalab">
+  <img src="docs/images/preview.png" alt="geodatalab">
 </p>
 
 <h1 align="center">geodatalab</h1>
@@ -63,8 +63,6 @@ Press **n** and the wizard asks what you want, how it should run and a name. Whe
 ![Creating a forestry workbench: pick what you want, how it runs, a name](docs/images/new-workbench.gif)
 
 Everything has a key, and **?** shows them all if you forget (I do).
-
-![The manager: workbenches on the left, the selected one's Overview on the right](docs/images/shots/manager.webp)
 
 ## What you can do with it
 
