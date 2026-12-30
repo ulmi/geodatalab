@@ -4,6 +4,11 @@
 
 All notable changes to geodatalab. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); dates are when the change was made.
 
+## v0.6.1 "Strange Brew"
+
+### Fixed
+- **QGIS LTR gets new patches as soon as conda-forge publishes them** (3.44.17 now): it comes from conda-forge's LTR channel. Existing QGIS LTR workbenches: Lock (**l**), then Build (**b**).
+
 ## v0.6 "Strange Brew"
 
 ### Added
