@@ -2,15 +2,15 @@
   <img src="docs/images/preview.png" alt="geodatalab">
 </p>
 
-<h1 align="center">geodatalab</h1>
+GeoDataLab, it's a "Swiss army knife" GIS workstation, as small as you need: Python GIS, GRASS, QGIS, R, lidar and PostGIS,in containers or pixi environments. Headless or not, on Linux, macOS and Windows.
+
 
 <p align="center">
-  A "Swiss army knife" GIS workstation, as small as you need: Python GIS, GRASS, QGIS, R, lidar and PostGIS,<br>
-  in containers or pixi environments. Headless or not, on Linux, macOS and Windows.
-</p>
-
-<p align="center">
-  <a href="https://ulmi.github.io/geodatalab/"><b>Documentation: ulmi.github.io/geodatalab</b></a>
+  <a href="https://ulmi.github.io/geodatalab/">The Docs</a> ·
+  <a href="https://ulmi.github.io/geodatalab/#/get-started">Get Started</a> ·
+  <a href="https://ulmi.github.io/geodatalab/#/use-cases/README">Use cases</a> ·
+  <a href="https://ulmi.github.io/geodatalab/#/guide/manager">The Manager</a> ·
+  <a href="https://ulmi.github.io/geodatalab/#/project/releases">What's new</a>
 </p>
 
 ---
@@ -21,7 +21,6 @@ It runs either in a container ([Podman](https://podman.io) or [Docker](https://w
 
 Every workbench has its own lock with the exact version of every package, so updating one never drags the others along, and a project you park for six months still builds the same when you come back. Or if you are about to break something, just take a snapshot first.
 
-**[Documentation](https://ulmi.github.io/geodatalab/):** [get started](docs/get-started.md) · [use cases](docs/use-cases/README.md) · [the manager](docs/guide/manager.md) · [command line](docs/code/cli.md) · [what's new](CHANGELOG.md)
 
 ## About
 
